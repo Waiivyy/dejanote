@@ -165,6 +165,36 @@ def test_a_snapshot_can_be_searched_from_another_thread_unlike_the_store(tmp_pat
     assert outcomes == {"snapshot": FEEDING, "store": "refused"}
 
 
+def test_a_search_reads_one_version_of_the_index_while_another_process_writes(tmp_path):
+    path = tmp_path / "index.db"
+    query = type("FixedQuery", (), {"embed_query": lambda self, text: VECTORS[1]})()
+    with Store(path, model_id="test-model@1", dimension=4) as store:
+        store.replace_file("/notes/a.md", "hash-a", [FEEDING], VECTORS[:1])
+        store.replace_file("/notes/b.md", "hash-b", [HOOCH], VECTORS[1:])
+    reading, written = threading.Event(), threading.Event()
+
+    def watch_replaces_b_with_c():  # its own thread and connection, as another process would have
+        reading.wait()
+        with Store(path, model_id="test-model@1", dimension=4) as watch:
+            watch.remove_files(["/notes/b.md"])
+            watch.replace_file("/notes/c.md", "hash-c", [FEEDING], VECTORS[:1])  # reuses b's chunk id
+        written.set()
+
+    class SlowToRead(Store):
+        def chunks(self, ids):
+            reading.set()
+            written.wait(timeout=0.5)  # time enough for the other process to commit, unless it has to wait
+            return super().chunks(ids)
+
+    watch = threading.Thread(target=watch_replaces_b_with_c)
+    watch.start()
+    with SlowToRead(path, model_id="test-model@1", dimension=4) as store:
+        results = search(store, query, "grey liquid", limit=2)
+    watch.join()
+    assert [(r.path, r.chunk) for r in results] == [("/notes/b.md", HOOCH), ("/notes/a.md", FEEDING)]
+    assert written.is_set()  # and the other process got its turn afterwards
+
+
 def test_an_empty_index_has_no_vectors(store):
     ids, matrix = store.vectors()
     assert len(ids) == 0

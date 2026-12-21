@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from itertools import islice
 from typing import Protocol
@@ -28,6 +29,8 @@ class PassageEmbedder(QueryEmbedder, Protocol):
 class ChunkSource(Protocol):
     """Where search reads from: a Store, or an IndexSnapshot held in memory."""
 
+    def reading(self) -> AbstractContextManager[None]: ...
+
     def vectors(self) -> tuple[np.ndarray, np.ndarray]: ...
 
     def chunks(self, ids: Sequence[int]) -> list[IndexedChunk]: ...
@@ -49,18 +52,24 @@ def search(
     Each result is the note's best-matching section. Up to `related` other
     sections of the same note that rank among the top chunks are listed under
     it instead of crowding other notes out of the results.
+
+    The query is embedded before the index is read, since loading the model
+    can take seconds, and the index is then read in one go, so a note that
+    watch changes meanwhile is never mixed up with what it was.
     """
+    query_vector = embedder.embed_query(query)
     strong = limit * 2  # chunks ranked this high are worth a mention under their note
     by_note: dict[str, SearchResult] = {}
-    for position, hit in enumerate(_best_first(store, embedder, query, batch=limit * 8)):
-        if len(by_note) == limit and position >= strong:
-            break  # enough notes, and no chunk from here on is worth a mention
-        best = by_note.get(hit.path)
-        if best is None:
-            if len(by_note) < limit:
-                by_note[hit.path] = hit
-        elif position < strong and len(best.also) < related:
-            by_note[hit.path] = replace(best, also=(*best.also, hit))
+    with store.reading():
+        for position, hit in enumerate(_best_first(store, query_vector, batch=limit * 8)):
+            if len(by_note) == limit and position >= strong:
+                break  # enough notes, and no chunk from here on is worth a mention
+            best = by_note.get(hit.path)
+            if best is None:
+                if len(by_note) < limit:
+                    by_note[hit.path] = hit
+            elif position < strong and len(best.also) < related:
+                by_note[hit.path] = replace(best, also=(*best.also, hit))
     return list(by_note.values())
 
 
@@ -68,10 +77,12 @@ def rank_chunks(store: ChunkSource, embedder: QueryEmbedder, query: str, limit: 
     """The chunks most similar in meaning to the query, best first, however many share a note."""
     if limit <= 0:
         return []
-    return list(islice(_best_first(store, embedder, query, batch=limit), limit))
+    query_vector = embedder.embed_query(query)  # before reading, as in search()
+    with store.reading():
+        return list(islice(_best_first(store, query_vector, batch=limit), limit))
 
 
-def _best_first(store: ChunkSource, embedder: QueryEmbedder, query: str, batch: int) -> Iterator[SearchResult]:
+def _best_first(store: ChunkSource, query_vector: np.ndarray, batch: int) -> Iterator[SearchResult]:
     """Every chunk, the most similar to the query first, read from the store a batch at a time.
 
     Every stored vector has unit length, so one matrix-vector product gives the
@@ -83,7 +94,7 @@ def _best_first(store: ChunkSource, embedder: QueryEmbedder, query: str, batch: 
     ids, matrix = store.vectors()
     if len(ids) == 0:
         return
-    scores = matrix @ embedder.embed_query(query)
+    scores = matrix @ query_vector
     order = np.argsort(-scores, kind="stable")  # equal scores keep the order the chunks were stored in
     start, batch = 0, max(batch, 1)
     while start < len(order):

@@ -56,6 +56,35 @@ def test_an_empty_index_has_no_results(store):
     assert search(store, FixedQuery([1.0, 0.0, 0.0]), "anything") == []
 
 
+class EditedWhileTheModelLoads(FixedQuery):
+    """Another process, such as watch, changes the index while the query's model is loading."""
+
+    def __init__(self, vector, edit):
+        super().__init__(vector)
+        self.edit = edit
+
+    def embed_query(self, text):
+        self.edit()
+        return super().embed_query(text)
+
+
+def test_a_note_changed_while_the_model_loads_is_found_as_it_is_now(tmp_path):
+    path = tmp_path / "index.db"
+    with Store(path, "test-model@1", 3) as store, Store(path, "test-model@1", 3) as watch:
+        store.replace_file("/notes/a.md", "ha", [_chunk("a")], np.array([_scoring(0.2)]))
+        store.replace_file("/notes/b.md", "hb", [_chunk("b")], np.array([_scoring(0.9)]))
+
+        def b_replaced_by_c():
+            watch.remove_files(["/notes/b.md"])
+            watch.replace_file("/notes/c.md", "hc", [_chunk("c")], np.array([_scoring(0.5)]))  # reuses b's chunk id
+
+        results = search(store, EditedWhileTheModelLoads([1.0, 0.0, 0.0], b_replaced_by_c), "anything")
+    assert [(r.path, r.chunk, round(r.score, 6)) for r in results] == [
+        ("/notes/c.md", _chunk("c"), 0.5),
+        ("/notes/a.md", _chunk("a"), 0.2),
+    ]
+
+
 def _scoring(score: float) -> list[float]:
     """A unit vector whose cosine similarity with the query [1, 0, 0] is exactly score."""
     return [score, (1 - score**2) ** 0.5, 0.0]

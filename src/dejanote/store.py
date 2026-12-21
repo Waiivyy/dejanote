@@ -11,7 +11,8 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -166,6 +167,20 @@ class Store:
         chunks = self._db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         return files, chunks
 
+    @contextmanager
+    def reading(self) -> Iterator[None]:
+        """Read in one transaction, so every read inside sees the index as the first one did.
+
+        Chunk ids read at the start then still name the same chunks at the end:
+        another process writing to the index, such as watch, commits only once
+        the reading is over. So keep it short.
+        """
+        self._db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._db.execute("COMMIT")
+
     def vectors(self) -> tuple[np.ndarray, np.ndarray]:
         """Chunk ids and the matching rows of the embedding matrix."""
         rows = self._db.execute("SELECT id, embedding FROM chunks ORDER BY id").fetchall()
@@ -222,6 +237,11 @@ class IndexSnapshot:
         self._matrix = matrix
         self._chunks = dict(zip(ids.tolist(), chunks))
         self._files = files
+
+    @contextmanager
+    def reading(self) -> Iterator[None]:
+        """Nothing to hold: a snapshot never changes."""
+        yield
 
     def vectors(self) -> tuple[np.ndarray, np.ndarray]:
         return self._ids, self._matrix
