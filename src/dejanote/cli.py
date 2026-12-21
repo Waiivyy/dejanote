@@ -207,9 +207,12 @@ def browse(query: str = typer.Argument("", help="Start with this search.")) -> N
             index = store.snapshot()
         from dejanote.tui import BrowseApp  # Textual is only imported for this command
 
-        chosen = BrowseApp(index, embedder, query=query, guard=guard, editor=configured_editor()).run()
+        browser = BrowseApp(index, embedder, query=query, guard=guard, editor=configured_editor())
+        chosen = browser.run()
     if guard.attempts:
         _report_network(guard, Console(stderr=True, highlight=False))
+    if browser.return_code:  # it crashed, and Textual has already shown why
+        raise typer.Exit(browser.return_code)
     if chosen:
         # A script reading the choice gets the file's real name; a terminal is not sent its control codes.
         typer.echo(printable(chosen) if console.is_terminal else chosen)

@@ -216,13 +216,24 @@ class BrowseApp(App[str | None]):
         path, line = self.selected.path, passage_line(self.selected.chunk, self.highlight)
         if self.editor is None:
             self.exit(f"{short_path(Path(path))}:{line}")
-        else:
+            return
+        try:
             self.launch(editor_command(self.editor, path, line))
+        except (OSError, ValueError) as err:  # not installed, say, or an unclosed quote in $VISUAL or $EDITOR
+            reason = err.strerror if isinstance(err, OSError) and err.strerror else str(err)
+            title = f"Could not open {printable(self.editor)}"
+            self.notify(printable(reason), title=title, severity="error", markup=False)
 
     def _run_in_terminal(self, command: list[str]) -> None:
-        """Hand the terminal to the editor, and take it back when the editor closes."""
+        """Hand the terminal to the editor, and take it back when the editor closes or cannot start."""
+        failed: OSError | None = None
         with self.suspend():
-            subprocess.run(command, check=False)
+            try:
+                subprocess.run(command, check=False)
+            except OSError as err:  # raised once the terminal is back: suspend() does not take it back on an error
+                failed = err
+        if failed is not None:
+            raise failed
 
     def _show_preview(self) -> None:
         result = self.selected

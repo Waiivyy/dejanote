@@ -306,6 +306,24 @@ def test_browse_runs_the_browser_inside_the_network_guard_without_textual_devtoo
 
 
 @pytest.mark.model
+def test_browse_exits_with_an_error_when_the_browser_crashes(home_with_model, monkeypatch):
+    from dejanote.tui import BrowseApp
+
+    with Store(home_with_model / "index.db", DEFAULT_MODEL.model_id, DEFAULT_MODEL.dimension):
+        pass
+
+    def crash(self):
+        raise RuntimeError("something broke while browsing")
+
+    run_for_real = BrowseApp.run
+    monkeypatch.setattr(BrowseApp, "run", lambda self: run_for_real(self, headless=True))  # no terminal under test
+    monkeypatch.setattr(BrowseApp, "on_mount", crash)
+    result = runner.invoke(app, ["browse"])
+    assert result.exit_code == 1
+    assert "something broke while browsing" in result.stderr  # Textual shows what went wrong
+
+
+@pytest.mark.model
 def test_browse_prints_a_chosen_path_exactly_into_a_pipe_and_harmlessly_to_a_terminal(home_with_model, monkeypatch):
     with Store(home_with_model / "index.db", DEFAULT_MODEL.model_id, DEFAULT_MODEL.dimension):
         pass  # an empty index will do: the choice made in the browser is stood in for below

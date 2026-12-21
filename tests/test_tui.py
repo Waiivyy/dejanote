@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import html
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,7 @@ def run(app, script, size=(110, 30)):
     """Run the app headless, let script(pilot) drive it, and return what the app exited with."""
 
     async def main():
-        async with app.run_test(size=size) as pilot:
+        async with app.run_test(size=size, notifications=True) as pilot:  # shown on screen, as in a terminal
             await script(pilot)
         return app.return_value
 
@@ -171,6 +172,45 @@ def test_enter_opens_the_note_in_the_editor_at_the_matching_line_and_keeps_brows
         await pilot.press("enter")
         await pilot.pause()
         assert launched == [["vim", "+3", app.results[0].path]]
+        assert app.is_running
+
+    run(app, script)
+
+
+def test_an_editor_that_cannot_start_is_reported_once_the_terminal_is_taken_back(snapshot, monkeypatch):
+    handovers = []
+
+    @contextmanager
+    def hand_over_the_terminal(self):  # like Textual's own, it does not take the terminal back on an error
+        handovers.append("handed over")
+        yield
+        handovers.append("taken back")
+
+    monkeypatch.setattr(BrowseApp, "suspend", hand_over_the_terminal)
+    app = browse(snapshot, editor="dejanote-no-editor")
+
+    async def script(pilot):
+        await pilot.press(*"sourdough starter")
+        await settle(pilot)
+        await pilot.press("enter")
+        await until(pilot, lambda: "No such file or directory" in on_screen(app))
+        assert "Could not open dejanote-no-editor" in on_screen(app)
+        assert handovers == ["handed over", "taken back"]
+        assert app.is_running
+
+    run(app, script)
+
+
+def test_an_editor_setting_that_cannot_be_read_is_reported_and_browsing_continues(snapshot):
+    launched = []
+    app = browse(snapshot, editor='code --wait "unclosed', launch=launched.append)
+
+    async def script(pilot):
+        await pilot.press(*"sourdough starter")
+        await settle(pilot)
+        await pilot.press("enter")
+        await until(pilot, lambda: "No closing quotation" in on_screen(app))
+        assert launched == []
         assert app.is_running
 
     run(app, script)
