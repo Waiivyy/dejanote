@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import stat
 import threading
 
 import numpy as np
@@ -26,6 +27,32 @@ def store(tmp_path):
 def _all_chunks(store: Store) -> list[IndexedChunk]:
     ids, _ = store.vectors()
     return store.chunks(ids)
+
+
+def test_a_new_index_and_its_folder_can_be_opened_only_by_their_owner(tmp_path):
+    with Store(tmp_path / "home" / "index.db", model_id="test-model@1", dimension=4):
+        pass
+    assert stat.S_IMODE((tmp_path / "home").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "home" / "index.db").stat().st_mode) == 0o600
+
+
+def test_an_index_that_others_could_read_is_made_private_when_opened(tmp_path):
+    path = tmp_path / "index.db"
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    path.chmod(0o644)  # as earlier versions left it
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_the_text_of_a_removed_note_does_not_linger_in_the_index_file(tmp_path):
+    path = tmp_path / "index.db"
+    secret = Chunk("The spare key is under the blue flowerpot.", ("Home",), 1, 1)
+    with Store(path, model_id="test-model@1", dimension=4) as store:
+        store.replace_file("/notes/home.md", "hash-1", [secret], VECTORS[:1])
+        store.remove_files(["/notes/home.md"])
+    assert b"blue flowerpot" not in path.read_bytes()
 
 
 def test_chunks_and_vectors_round_trip(store):

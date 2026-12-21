@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,17 @@ def test_setup_declined_touches_neither_network_nor_disk(home):
     assert result.exit_code == 1  # aborted by the user, not a usage error
     assert guard.attempts == []
     assert not (home / "models").exists() or not any((home / "models").iterdir())
+
+
+def test_setup_creates_a_data_folder_only_you_can_open(home, monkeypatch):
+    def download_without_network(spec, target):
+        target.mkdir(parents=True)
+        return target
+
+    monkeypatch.setattr(cli, "download_model", download_without_network)
+    result = runner.invoke(app, ["setup", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert stat.S_IMODE(home.stat().st_mode) == 0o700
 
 
 @pytest.mark.model

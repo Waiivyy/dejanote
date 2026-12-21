@@ -8,7 +8,9 @@ standard library can read.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import stat
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +50,23 @@ _FLOAT32 = np.dtype("<f4")
 _IDS_PER_QUERY = 500
 
 
+def _keep_private(path: Path) -> None:
+    """Let only the owner open the index, since it holds the text of every note.
+
+    A new index file is created that way before SQLite writes anything into it,
+    and one that earlier versions left readable by others is tightened. SQLite
+    gives its journal files the same permissions as the index.
+    """
+    try:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+            try:
+                path.chmod(0o600)
+            except PermissionError:
+                pass  # another account's index, such as a shared read-only copy: not ours to change
+
+
 @dataclass(frozen=True)
 class IndexedChunk:
     """A chunk together with the file it came from."""
@@ -80,10 +99,12 @@ class Store:
         self.path = path
         self.dimension = dimension
         self.rebuilt = False
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _keep_private(path)
         self._db = sqlite3.connect(path)
         try:
             self._db.execute("PRAGMA foreign_keys = ON")
+            self._db.execute("PRAGMA secure_delete = ON")  # removed notes are overwritten, not left in free pages
             self._db.executescript(_SCHEMA)
             self._check_meta(model_id, dimension, chunker_version, rebuild_if_incompatible)
         except BaseException:

@@ -90,6 +90,8 @@ def setup(
     if not yes:
         typer.confirm("Download it now?", abort=True)
 
+    # Only you can open the data folder: the index that will live there holds the text of your notes.
+    config.data_home().mkdir(mode=0o700, parents=True, exist_ok=True)
     with console.status("Downloading and verifying..."):
         try:
             download_model(spec, target)
