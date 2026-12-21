@@ -24,6 +24,7 @@ runner = CliRunner()
 
 EXAMPLES = Path(__file__).parent.parent / "examples" / "notes"
 EXAMPLE_COUNT = len(list(EXAMPLES.rglob("*.md"))) + len(list(EXAMPLES.rglob("*.txt")))
+TITLE_ESCAPE = "\x1b]0;pwned\x07"  # printed as it is, this would set the terminal's window title
 
 
 @pytest.fixture
@@ -304,6 +305,18 @@ def test_browse_runs_the_browser_inside_the_network_guard_without_textual_devtoo
     assert "DNS lookup of example.com" in result.stderr  # the blocked attempt is reported, on stderr
 
 
+@pytest.mark.model
+def test_browse_prints_a_chosen_path_exactly_into_a_pipe_and_harmlessly_to_a_terminal(home_with_model, monkeypatch):
+    with Store(home_with_model / "index.db", DEFAULT_MODEL.model_id, DEFAULT_MODEL.dimension):
+        pass  # an empty index will do: the choice made in the browser is stood in for below
+    monkeypatch.setattr("dejanote.tui.BrowseApp.run", lambda self: f"notes/boiler{TITLE_ESCAPE}.md:3")
+    piped = runner.invoke(app, ["browse"])
+    assert piped.stdout == f"notes/boiler{TITLE_ESCAPE}.md:3\n"  # a script gets the file's real name
+    monkeypatch.setattr(cli, "console", Console(force_terminal=True, highlight=False, soft_wrap=True))
+    shown = runner.invoke(app, ["browse"])
+    assert shown.stdout == "notes/boiler␛]0;pwned␇.md:3\n"
+
+
 def test_watch_without_the_model_explains_how_to_get_it(home, tmp_path):
     (tmp_path / "notes").mkdir()
     result = runner.invoke(app, ["watch", str(tmp_path / "notes")])
@@ -331,6 +344,23 @@ def test_watch_reports_each_change_and_stops_cleanly_on_ctrl_c(home_with_model, 
     assert "Stopped watching" in result.output
     assert "no network" in result.output.lower()
     assert outer_guard.attempts == []  # the command's own guard covered the whole session
+
+
+@pytest.mark.model
+def test_watch_shows_control_characters_in_file_names_instead_of_obeying_them(home_with_model, tmp_path, monkeypatch):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / f"boiler{TITLE_ESCAPE}.md").write_text("# Boiler\n\nTop up the pressure with the filling loop.\n")
+
+    def stop_at_once(root, **options):
+        raise KeyboardInterrupt
+        yield  # a generator, like watchfiles.watch
+
+    monkeypatch.setattr("dejanote.watcher.watch", stop_at_once)
+    result = runner.invoke(app, ["watch", str(notes)])
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.output
+    assert "added boiler␛]0;pwned␇.md" in result.output
 
 
 @pytest.mark.model
@@ -382,6 +412,24 @@ def test_search_shows_the_matching_passage_even_deep_inside_a_long_section(home_
     # The best passage opens the note's last paragraph; the snippet starts there instead of at the top.
     assert "... Decided: taking Monday off, no laptop." in result.output
     assert "journal/2024-05-12.md:5" in result.output  # the line of the match, not of the section
+
+
+@pytest.mark.model
+def test_index_and_search_show_control_characters_from_notes_instead_of_obeying_them(home_with_model, tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / f"boiler{TITLE_ESCAPE}.md").write_text(
+        f"# Boiler {TITLE_ESCAPE}\n\nTop up the boiler pressure{TITLE_ESCAPE} with the filling loop.\n"
+    )
+    (notes / f"scan{TITLE_ESCAPE}.txt").write_bytes(b"\x00\x01 not text")  # skipped, so named in the output
+    indexed = runner.invoke(app, ["index", str(notes)])
+    found = runner.invoke(app, ["search", "boiler pressure"])
+    assert found.exit_code == 0, found.output
+    assert "\x1b" not in indexed.output + found.output
+    assert "scan␛]0;pwned␇.txt (binary file)" in indexed.output
+    assert "boiler␛]0;pwned␇.md:3" in found.output
+    assert "Boiler ␛]0;pwned␇" in found.output
+    assert "pressure␛]0;pwned␇ with" in found.output
 
 
 @pytest.mark.model

@@ -16,7 +16,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 from rich.text import Text
 
 from dejanote import __version__, config
-from dejanote.display import plural, short_path
+from dejanote.display import plural, printable, short_path
 from dejanote.editor import configured_editor
 from dejanote.embedding import (
     DEFAULT_MODEL,
@@ -69,10 +69,10 @@ def setup(
             verify_model_files(target, spec)
         except ModelIntegrityError as err:
             console.print(
-                f"[yellow]The model at {escape(short_path(target))} failed verification:[/] {escape(str(err))}"
+                f"[yellow]The model at {_shown(target)} failed verification:[/] {escape(str(err))}"
             )
         else:
-            console.print(f"Model already downloaded and verified: {escape(short_path(target))}")
+            console.print(f"Model already downloaded and verified: {_shown(target)}")
             console.print("Nothing to do. Every other command runs fully offline.")
             return
 
@@ -86,7 +86,7 @@ def setup(
     console.print(
         f"  size      about {spec.download_mb} MB, {len(spec.files)} files, each checked against a pinned sha256"
     )
-    console.print(f"  to        {escape(short_path(target))}\n")
+    console.print(f"  to        {_shown(target)}\n")
     if not yes:
         typer.confirm("Download it now?", abort=True)
 
@@ -99,7 +99,7 @@ def setup(
             console.print(f"[red]Download failed:[/] {err}")
             console.print("Nothing was saved. Check your connection and run `dejanote setup` again.")
             raise typer.Exit(1) from None
-    console.print(f"[green]Done.[/] Model saved to {escape(short_path(target))}")
+    console.print(f"[green]Done.[/] Model saved to {_shown(target)}")
     console.print("From here on, dejanote works fully offline.")
 
 
@@ -142,7 +142,7 @@ def index(
         for count, label in ((report.added, "new"), (report.updated, "changed"), (report.unchanged, "unchanged"))
         if count
     )
-    summary = f"Indexed {plural(report.notes, 'note')} from {escape(short_path(folder))}"
+    summary = f"Indexed {plural(report.notes, 'note')} from {_shown(folder)}"
     summary += f" ({changes})." if changes else "."
     if report.chunks:
         summary += f" Embedded {plural(report.chunks, 'chunk')} in {elapsed:.1f}s."
@@ -154,14 +154,14 @@ def index(
         console.print(f"Removed {plural(report.removed, 'note')} that no longer {verb}.")
     for folder, reason in report.unreadable:
         console.print(
-            f"[yellow]Could not read {escape(short_path(Path(folder)))} ({escape(reason)}); "
+            f"[yellow]Could not read {_shown(folder)} ({escape(reason)}); "
             "notes already indexed from it were kept.[/]"
         )
     if report.skipped:
         console.print(f"[yellow]Skipped {plural(len(report.skipped), 'file')}:[/]")
         for path, reason in report.skipped:
-            console.print(f"  {escape(short_path(Path(path)))} ({escape(reason)})")
-    console.print(f"Index: {escape(short_path(config.index_path()))}")
+            console.print(f"  {_shown(path)} ({escape(reason)})")
+    console.print(f"Index: {_shown(config.index_path())}")
     _report_network(guard)
 
 
@@ -211,7 +211,8 @@ def browse(query: str = typer.Argument("", help="Start with this search.")) -> N
     if guard.attempts:
         _report_network(guard, Console(stderr=True, highlight=False))
     if chosen:
-        typer.echo(chosen)
+        # A script reading the choice gets the file's real name; a terminal is not sent its control codes.
+        typer.echo(printable(chosen) if console.is_terminal else chosen)
 
 
 @app.command()
@@ -242,7 +243,7 @@ def watch(
                 )
             with console.status("Loading the model so changes are indexed as soon as you save..."):
                 embedder.embed_query("warm up")
-            console.print(f"Watching {escape(short_path(folder))} for changes. Press Ctrl+C to stop.")
+            console.print(f"Watching {_shown(folder)} for changes. Press Ctrl+C to stop.")
             updates = 0
             attempts_shown = 0
 
@@ -272,10 +273,10 @@ def _print_watch_update(report: IndexReport, seconds: float, root: Path, first: 
         embedded = f" ({plural(report.chunks, 'chunk')} embedded, {seconds:.2f}s)" if report.chunks else ""
         console.print(f"[dim]{stamp}[/]  {changes}{embedded}")
     for path, reason in report.skipped:
-        console.print(f"[dim]{stamp}[/]  [yellow]skipped {escape(short_path(Path(path)))} ({escape(reason)})[/]")
+        console.print(f"[dim]{stamp}[/]  [yellow]skipped {_shown(path)} ({escape(reason)})[/]")
     for folder, reason in report.unreadable:
         console.print(
-            f"[dim]{stamp}[/]  [yellow]could not read {escape(short_path(Path(folder)))} ({escape(reason)}); "
+            f"[dim]{stamp}[/]  [yellow]could not read {_shown(folder)} ({escape(reason)}); "
             "notes already indexed from it were kept[/]"
         )
 
@@ -284,7 +285,7 @@ def _describe_changes(changes: list[tuple[str, str]], root: Path, listed: int = 
     """Name the notes in a small batch; count them in a large one, such as a first run."""
     if len(changes) <= listed:
         return ", ".join(
-            f"{kind} {escape(Path(path).relative_to(root).as_posix())}" for kind, path in sorted(changes)
+            f"{kind} {escape(printable(Path(path).relative_to(root).as_posix()))}" for kind, path in sorted(changes)
         )
     counts = Counter(kind for kind, _ in changes)
     kinds = [kind for kind in ("added", "updated", "removed") if counts[kind]]
@@ -343,11 +344,11 @@ def _print_results(results: list[SearchResult], highlights: list[Passage | None]
     indent = " " * 6
     width = max(40, console.width)
     for result, highlight in zip(results, highlights):
-        location = f"{short_path(Path(result.path))}:{passage_line(result.chunk, highlight)}"
+        location = f"{printable(short_path(Path(result.path)))}:{passage_line(result.chunk, highlight)}"
         console.print(f"[bold]{result.score:.2f}[/]  [cyan]{escape(location)}[/]")
-        console.print(f"{indent}[dim]{escape(' > '.join(result.chunk.headings))}[/]")
+        console.print(f"{indent}[dim]{escape(printable(' > '.join(result.chunk.headings)))}[/]")
         for line in snippet_lines(result.chunk.text, focus=highlight):
-            text = Text.assemble(*((part, HIGHLIGHT if is_focus else "") for part, is_focus in line))
+            text = Text.assemble(*((printable(part), HIGHLIGHT if is_focus else "") for part, is_focus in line))
             for wrapped in text.wrap(console, width - len(indent)):
                 wrapped.rstrip()  # in place: no trailing spaces when output is piped
                 console.print(Text(indent) + wrapped)
@@ -358,10 +359,15 @@ def _print_results(results: list[SearchResult], highlights: list[Passage | None]
                 for s in result.also
             )
             wrapped = textwrap.fill(
-                f"also: {others}", width=width, initial_indent=indent, subsequent_indent=indent
+                f"also: {printable(others)}", width=width, initial_indent=indent, subsequent_indent=indent
             )
             console.print(wrapped, style="dim", markup=False)
         console.print()
+
+
+def _shown(path: str | Path) -> str:
+    """A path to print in markup: shortened, its control characters made harmless, markup escaped."""
+    return escape(printable(short_path(Path(path))))
 
 
 def _load_embedder() -> Embedder:

@@ -31,7 +31,7 @@ from textual.widgets.option_list import Option
 from textual.worker import get_current_worker
 
 from dejanote.chunking import Chunk
-from dejanote.display import plural, short_path
+from dejanote.display import plural, printable, short_path
 from dejanote.editor import editor_command
 from dejanote.privacy import NetworkGuard
 from dejanote.search import Passage, PassageEmbedder, SearchResult, best_passages, passage_line, search
@@ -260,7 +260,7 @@ def _common_folder(paths: list[str]) -> Path | None:
 
 
 def _relative(path: str, root: Path | None) -> str:
-    return Path(path).relative_to(root).as_posix() if root else short_path(Path(path))
+    return printable(Path(path).relative_to(root).as_posix() if root else short_path(Path(path)))
 
 
 def _result_line(result: SearchResult, root: Path | None) -> Text:
@@ -268,7 +268,7 @@ def _result_line(result: SearchResult, root: Path | None) -> Text:
     line = Text(no_wrap=True, overflow="ellipsis")
     line.append(f"{result.score:.2f}  ", style="bold")
     line.append(f"{_relative(result.path, root)}:{result.chunk.start_line}", style="cyan")
-    line.append("\n      " + " > ".join(result.chunk.headings), style="dim")
+    line.append("\n      " + printable(" > ".join(result.chunk.headings)), style="dim")
     return line
 
 
@@ -280,14 +280,14 @@ def _preview(result: SearchResult, root: Path | None, highlight: Passage | None)
         lines = f"lines {chunk.start_line}-{chunk.end_line}"
     parts: list[RenderableType] = [
         Text(f"{_relative(result.path, root)}, {lines}", style="bold cyan"),
-        Text(" > ".join(chunk.headings), style="dim"),
+        Text(printable(" > ".join(chunk.headings)), style="dim"),
         Text(""),
         _numbered(chunk, highlight),
     ]
     if result.also:
         parts.append(Text("\nAlso matches in this note:", style="dim"))
         for other in result.also:
-            name = other.chunk.headings[-1] if len(other.chunk.headings) > 1 else "intro"
+            name = printable(other.chunk.headings[-1]) if len(other.chunk.headings) > 1 else "intro"
             parts.append(Text(f"  {name}, line {other.chunk.start_line}", style="dim"))
     return Group(*parts)
 
@@ -298,7 +298,7 @@ def _numbered(chunk: Chunk, highlight: Passage | None) -> Table:
     Plain text rather than rendered Markdown: the line numbers then match what
     the editor shows, and nothing in the preview is a link that could be clicked.
     """
-    text = Text(chunk.text)
+    text = Text(printable(chunk.text))  # one stand-in per character: the highlight still lines up
     highlighted_lines = range(0)
     if highlight is not None:
         text.stylize(HIGHLIGHT, highlight.start, highlight.end)

@@ -328,6 +328,25 @@ def test_blocked_network_attempts_show_in_the_status_line(snapshot):
     run(app, script)
 
 
+def test_control_characters_in_a_note_are_shown_instead_of_sent_to_the_terminal(tmp_path):
+    title = "\x1b]0;pwned\x07"  # printed as it is, this would set the terminal's window title
+    note = f"# Shins {title}\n\nRest for a week{title}.\nIf it hurts to walk, see a physio.\n"
+    app = browse(index_of(tmp_path, {f"shins{title}.md": note}))
+
+    async def script(pilot):
+        await pilot.press(*HURTS)
+        await settle(pilot)
+        entry = app.query_one(OptionList).get_option_at_index(0).prompt.plain
+        preview = "\n".join(preview_text(app))
+        assert "\x1b" not in entry + preview
+        assert "shins␛]0;pwned␇.md:" in entry
+        assert "Shins ␛]0;pwned␇" in preview
+        assert "Rest for a week␛]0;pwned␇." in preview
+        assert highlighted(app) == "If it hurts to walk, see a physio."  # still marks the right passage
+
+    run(app, script)
+
+
 def test_paths_are_shown_relative_to_the_notes_folder(snapshot, tmp_path):
     app = browse(snapshot)
 
