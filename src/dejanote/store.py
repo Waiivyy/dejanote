@@ -43,6 +43,10 @@ CREATE INDEX IF NOT EXISTS chunks_by_file ON chunks(file_id);
 
 _FLOAT32 = np.dtype("<f4")
 
+# Chunk ids looked up per statement: well under the 999 parameters that SQLite
+# builds older than 3.32, still found on some Linux systems, allow in one statement.
+_IDS_PER_QUERY = 500
+
 
 @dataclass(frozen=True)
 class IndexedChunk:
@@ -151,17 +155,17 @@ class Store:
     def chunks(self, ids: Sequence[int]) -> list[IndexedChunk]:
         """The chunks with these ids, in the same order."""
         ids = [int(i) for i in ids]
-        placeholders = ",".join("?" * len(ids))
-        rows = self._db.execute(
-            "SELECT c.id, f.path, c.headings, c.start_line, c.end_line, c.text"
-            " FROM chunks c JOIN files f ON f.id = c.file_id"
-            f" WHERE c.id IN ({placeholders})",
-            ids,
-        )
-        found = {
-            row[0]: IndexedChunk(row[1], Chunk(row[5], tuple(json.loads(row[2])), row[3], row[4]))
-            for row in rows
-        }
+        found: dict[int, IndexedChunk] = {}
+        for start in range(0, len(ids), _IDS_PER_QUERY):
+            part = ids[start : start + _IDS_PER_QUERY]
+            rows = self._db.execute(
+                "SELECT c.id, f.path, c.headings, c.start_line, c.end_line, c.text"
+                " FROM chunks c JOIN files f ON f.id = c.file_id"
+                f" WHERE c.id IN ({','.join('?' * len(part))})",
+                part,
+            )
+            for row in rows:
+                found[row[0]] = IndexedChunk(row[1], Chunk(row[5], tuple(json.loads(row[2])), row[3], row[4]))
         return [found[i] for i in ids]
 
     def snapshot(self) -> IndexSnapshot:

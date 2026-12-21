@@ -44,6 +44,17 @@ def test_chunks_come_back_in_the_order_the_ids_were_asked_for(store):
     assert [c.chunk for c in store.chunks(ids[::-1])] == [HOOCH, FEEDING]
 
 
+def test_more_chunks_can_be_read_at_once_than_older_sqlite_builds_allow_parameters(store):
+    # SQLite before 3.32 allows 999 parameters per statement; a long result list asks for more ids.
+    if not hasattr(sqlite3.Connection, "setlimit"):
+        pytest.skip("lowering the limit needs Connection.setlimit, new in Python 3.11")
+    store._db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    chunks = [Chunk(f"part {i}", ("Log",), i + 1, i + 1) for i in range(1200)]
+    store.replace_file("/notes/log.md", "hash-1", chunks, np.tile(VECTORS[:1], (1200, 1)))
+    ids, _ = store.vectors()
+    assert [c.chunk for c in store.chunks(ids)] == chunks
+
+
 def test_replacing_a_file_drops_its_old_chunks(store):
     store.replace_file("/notes/sourdough.md", "hash-1", [FEEDING, HOOCH], VECTORS)
     store.replace_file("/notes/sourdough.md", "hash-2", [HOOCH], VECTORS[1:])
