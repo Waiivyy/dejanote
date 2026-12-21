@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
+from itertools import islice
 from typing import Protocol
 
 import numpy as np
@@ -49,10 +50,11 @@ def search(
     sections of the same note that rank among the top chunks are listed under
     it instead of crowding other notes out of the results.
     """
-    ranked = rank_chunks(store, embedder, query, limit=limit * 8)  # wide enough to find `limit` notes
     strong = limit * 2  # chunks ranked this high are worth a mention under their note
     by_note: dict[str, SearchResult] = {}
-    for position, hit in enumerate(ranked):
+    for position, hit in enumerate(_best_first(store, embedder, query, batch=limit * 8)):
+        if len(by_note) == limit and position >= strong:
+            break  # enough notes, and no chunk from here on is worth a mention
         best = by_note.get(hit.path)
         if best is None:
             if len(by_note) < limit:
@@ -63,27 +65,33 @@ def search(
 
 
 def rank_chunks(store: ChunkSource, embedder: QueryEmbedder, query: str, limit: int) -> list[SearchResult]:
-    """The chunks most similar in meaning to the query, best first, however many share a note.
+    """The chunks most similar in meaning to the query, best first, however many share a note."""
+    if limit <= 0:
+        return []
+    return list(islice(_best_first(store, embedder, query, batch=limit), limit))
+
+
+def _best_first(store: ChunkSource, embedder: QueryEmbedder, query: str, batch: int) -> Iterator[SearchResult]:
+    """Every chunk, the most similar to the query first, read from the store a batch at a time.
 
     Every stored vector has unit length, so one matrix-vector product gives the
-    cosine similarity between the query and every chunk at once.
+    cosine similarity between the query and every chunk at once. Only the chunks
+    a caller goes on to look at are read, in batches that grow fourfold, so a
+    note with many strong sections costs a few more reads instead of hiding the
+    notes ranked after it.
     """
     ids, matrix = store.vectors()
-    if len(ids) == 0 or limit <= 0:
-        return []
+    if len(ids) == 0:
+        return
     scores = matrix @ embedder.embed_query(query)
-    best = _top(scores, limit)
-    found = store.chunks(ids[best])
-    return [SearchResult(float(scores[i]), hit.path, hit.chunk) for i, hit in zip(best, found)]
-
-
-def _top(scores: np.ndarray, k: int) -> np.ndarray:
-    """Indices of the k highest scores, highest first."""
-    if k < len(scores):
-        candidates = np.argpartition(-scores, k - 1)[:k]
-    else:
-        candidates = np.arange(len(scores))
-    return candidates[np.argsort(-scores[candidates], kind="stable")]
+    order = np.argsort(-scores, kind="stable")  # equal scores keep the order the chunks were stored in
+    start, batch = 0, max(batch, 1)
+    while start < len(order):
+        part = order[start : start + batch]
+        for i, hit in zip(part, store.chunks(ids[part])):
+            yield SearchResult(float(scores[i]), hit.path, hit.chunk)
+        start += len(part)
+        batch *= 4
 
 
 @dataclass(frozen=True)

@@ -86,6 +86,19 @@ def test_the_limit_counts_notes_not_sections(notes_with_sections):
     assert [r.path for r in results] == ["/notes/a.md", "/notes/b.md"]
 
 
+def test_a_note_with_many_strong_sections_does_not_crowd_other_notes_out(store):
+    # 30 sections of one note outrank every other note: more than 8 per result asked for.
+    scores = [0.95 - i * 0.01 for i in range(30)]
+    store.replace_file(
+        "/notes/log.md", "hl", [_chunk(f"log {i}") for i in range(30)], np.array([_scoring(s) for s in scores])
+    )
+    store.replace_file("/notes/b.md", "hb", [_chunk("b1")], np.array([_scoring(0.5)]))
+    store.replace_file("/notes/c.md", "hc", [_chunk("c1")], np.array([_scoring(0.4)]))
+    results = search(store, FixedQuery([1.0, 0.0, 0.0]), "anything", limit=3)
+    assert [r.path for r in results] == ["/notes/log.md", "/notes/b.md", "/notes/c.md"]
+    assert [s.chunk.headings[0] for s in results[0].also] == ["log 1", "log 2"]
+
+
 def test_weak_sections_are_not_listed_under_their_note(store):
     store.replace_file("/notes/a.md", "ha", [_chunk("a1"), _chunk("a5")], np.array([_scoring(0.9), _scoring(0.1)]))
     store.replace_file("/notes/b.md", "hb", [_chunk("b1")], np.array([_scoring(0.7)]))
