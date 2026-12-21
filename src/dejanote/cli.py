@@ -150,6 +150,11 @@ def index(
     if report.removed:
         verb = "exists" if report.removed == 1 else "exist"
         console.print(f"Removed {plural(report.removed, 'note')} that no longer {verb}.")
+    for folder, reason in report.unreadable:
+        console.print(
+            f"[yellow]Could not read {escape(short_path(Path(folder)))} ({escape(reason)}); "
+            "notes already indexed from it were kept.[/]"
+        )
     if report.skipped:
         console.print(f"[yellow]Skipped {plural(len(report.skipped), 'file')}:[/]")
         for path, reason in report.skipped:
@@ -266,6 +271,11 @@ def _print_watch_update(report: IndexReport, seconds: float, root: Path, first: 
         console.print(f"[dim]{stamp}[/]  {changes}{embedded}")
     for path, reason in report.skipped:
         console.print(f"[dim]{stamp}[/]  [yellow]skipped {escape(short_path(Path(path)))} ({escape(reason)})[/]")
+    for folder, reason in report.unreadable:
+        console.print(
+            f"[dim]{stamp}[/]  [yellow]could not read {escape(short_path(Path(folder)))} ({escape(reason)}); "
+            "notes already indexed from it were kept[/]"
+        )
 
 
 def _describe_changes(changes: list[tuple[str, str]], root: Path, listed: int = 3) -> str:

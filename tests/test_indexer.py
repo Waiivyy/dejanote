@@ -89,6 +89,33 @@ def test_notes_deleted_from_disk_are_removed_from_the_index(tmp_path, store, fak
     assert report.removed == 1
 
 
+def test_notes_stay_in_the_index_while_their_folder_is_missing(tmp_path, store, fake_embedder):
+    notes = tmp_path / "notes"
+    note = _write(notes, "a.md", "alpha")
+    index_folder(notes, store, fake_embedder)
+    notes.rename(tmp_path / "elsewhere")  # an unmounted drive, or a folder moved away for a moment
+    report = index_folder(notes, store, fake_embedder)
+    assert set(store.file_hashes()) == {str(note)}
+    assert report.removed == 0
+    assert report.unreadable == [(str(notes), "No such file or directory")]
+
+
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: -1)() == 0, reason="root can list any folder")
+def test_notes_in_a_folder_that_cannot_be_listed_are_kept_and_the_folder_is_reported(tmp_path, store, fake_embedder):
+    notes = tmp_path / "notes"
+    hidden_away = _write(notes, "private/diary.md", "dear diary")
+    _write(notes, "public.md", "hello")
+    index_folder(notes, store, fake_embedder)
+    (notes / "private").chmod(0)
+    try:
+        report = index_folder(notes, store, fake_embedder)
+    finally:
+        (notes / "private").chmod(0o755)
+    assert str(hidden_away) in store.file_hashes()
+    assert report.removed == 0
+    assert report.unreadable == [(str(notes / "private"), "Permission denied")]
+
+
 def test_indexing_one_folder_leaves_other_folders_alone(tmp_path, store, fake_embedder):
     work = _write(tmp_path / "work", "standup.md", "decisions")
     home = _write(tmp_path / "home", "boiler.md", "pressure")

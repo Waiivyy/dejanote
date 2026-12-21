@@ -116,6 +116,24 @@ def test_index_reports_files_it_had_to_skip(home_with_model, tmp_path):
 
 
 @pytest.mark.model
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: -1)() == 0, reason="root can list any folder")
+def test_index_names_a_folder_it_could_not_read_and_keeps_its_notes(home_with_model, tmp_path):
+    notes = tmp_path / "notes"
+    (notes / "private").mkdir(parents=True)
+    (notes / "private" / "diary.md").write_text("Dear diary, the boiler broke again.")
+    (notes / "fine.md").write_text("A perfectly normal note.")
+    runner.invoke(app, ["index", str(notes)])
+    (notes / "private").chmod(0)
+    try:
+        result = runner.invoke(app, ["index", str(notes)])
+    finally:
+        (notes / "private").chmod(0o755)
+    assert result.exit_code == 0, result.output
+    assert "Removed" not in result.output
+    assert "private (Permission denied)" in result.output
+
+
+@pytest.mark.model
 def test_index_warns_when_something_tries_the_network(home_with_model, monkeypatch):
     real_index_folder = cli.index_folder
 
@@ -301,6 +319,26 @@ def test_watch_reports_each_change_and_stops_cleanly_on_ctrl_c(home_with_model, 
     assert "Stopped watching" in result.output
     assert "no network" in result.output.lower()
     assert outer_guard.attempts == []  # the command's own guard covered the whole session
+
+
+@pytest.mark.model
+def test_watch_keeps_the_notes_of_a_folder_that_goes_missing_and_says_so(home_with_model, tmp_path, monkeypatch):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "boiler.md").write_text("# Boiler\n\nTop up the pressure with the filling loop.\n")
+
+    def file_events(root, **options):
+        notes.rename(tmp_path / "elsewhere")  # the drive is unmounted, or the folder moved away
+        yield {(Change.deleted, str(notes))}
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("dejanote.watcher.watch", file_events)
+    result = runner.invoke(app, ["watch", str(notes)])
+    assert result.exit_code == 0, result.output
+    assert "removed" not in result.output
+    assert "notes (No such file or directory)" in result.output
+    with Store(home_with_model / "index.db", DEFAULT_MODEL.model_id, DEFAULT_MODEL.dimension) as store:
+        assert store.counts()[0] == 1
 
 
 @pytest.mark.model

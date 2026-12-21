@@ -32,6 +32,7 @@ class IndexReport:
     removed: int = 0  # notes dropped from the index because they were deleted
     chunks: int = 0  # chunks embedded this run
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (path, reason)
+    unreadable: list[tuple[str, str]] = field(default_factory=list)  # (folder, reason): not listed, notes kept
     changes: list[tuple[str, str]] = field(default_factory=list)  # ("added" | "updated" | "removed", path)
 
     @property
@@ -40,10 +41,18 @@ class IndexReport:
         return self.added + self.updated + self.unchanged
 
 
-def find_notes(root: Path) -> list[Path]:
-    """Markdown and text files under root, in a stable order, skipping hidden files and folders."""
+def find_notes(root: Path, unreadable: list[tuple[str, str]] | None = None) -> list[Path]:
+    """Markdown and text files under root, in a stable order, skipping hidden files and folders.
+
+    Folders that cannot be listed, root included, are added to unreadable with the reason.
+    """
+
+    def cannot_list(err: OSError) -> None:
+        if unreadable is not None:
+            unreadable.append((err.filename or str(root), err.strerror or str(err)))
+
     notes = []
-    for folder, subfolders, files in os.walk(root):
+    for folder, subfolders, files in os.walk(root, onerror=cannot_list):
         subfolders[:] = sorted(name for name in subfolders if not name.startswith("."))
         for name in sorted(files):
             if not name.startswith(".") and Path(name).suffix.lower() in NOTE_SUFFIXES:
@@ -62,15 +71,23 @@ def index_folder(
     A note is only chunked and embedded when it is new or its content hash has
     changed, so a repeat run over an unchanged folder embeds nothing. Notes
     under root that were deleted or are no longer readable text are dropped;
-    notes indexed from other folders are left alone.
+    notes indexed from other folders are left alone. So are notes in a folder
+    that cannot be listed, root included: a missing or locked folder says
+    nothing about whether its notes were deleted, and a drive that comes back
+    should not need its notes embedded again.
     """
     root = root.resolve()
     report = IndexReport()
-    notes = find_notes(root)
+    notes = find_notes(root, report.unreadable)
     previous = {path: digest for path, digest in store.file_hashes().items() if Path(path).is_relative_to(root)}
 
     on_disk = {str(path) for path in notes}
-    deleted = [path for path in previous if path not in on_disk]
+    out_of_sight = [Path(folder) for folder, _ in report.unreadable]
+    deleted = [
+        path
+        for path in previous
+        if path not in on_disk and not any(Path(path).is_relative_to(folder) for folder in out_of_sight)
+    ]
     store.remove_files(deleted)
     report.removed = len(deleted)
     report.changes.extend(("removed", path) for path in deleted)

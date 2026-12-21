@@ -47,6 +47,24 @@ def test_each_batch_of_changes_reindexes_just_what_changed(tmp_path, store, fake
     assert fake_embedder.embedded_texts[-1].endswith("second draft")
 
 
+def test_a_folder_that_goes_away_and_comes_back_is_not_embedded_again(tmp_path, store, fake_embedder):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    (notes / "a.md").write_text("alpha")
+
+    def file_events():  # the drive is unmounted, then mounted again
+        notes.rename(tmp_path / "elsewhere")
+        yield {(Change.deleted, str(notes))}
+        (tmp_path / "elsewhere").rename(notes)
+        yield {(Change.added, str(notes))}
+
+    updates = []
+    watch_folder(notes, store, fake_embedder, lambda report, seconds: updates.append(report), changes=file_events())
+    assert [(update.added, update.removed) for update in updates] == [(1, 0), (0, 0), (0, 0)]
+    assert len(fake_embedder.embedded_texts) == 1  # embedded once, when watching started
+    assert set(store.file_hashes()) == {str(notes / "a.md")}
+
+
 @pytest.mark.parametrize(
     "relative, counts",
     [
