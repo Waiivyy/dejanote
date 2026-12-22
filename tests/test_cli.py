@@ -456,6 +456,31 @@ def test_watch_keeps_the_notes_of_a_folder_that_goes_missing_and_says_so(home_wi
 
 
 @pytest.mark.model
+def test_watch_mentions_a_problem_once_and_not_after_every_change(home_with_model, tmp_path, monkeypatch):
+    notes, elsewhere = tmp_path / "notes", tmp_path / "elsewhere"
+    notes.mkdir()
+    (notes / "photo.md").write_bytes(b"\x00\x01 not text")
+
+    def file_events(root, **options):
+        yield {(Change.modified, str(notes))}
+        notes.rename(elsewhere)
+        yield {(Change.deleted, str(notes))}
+        yield {(Change.deleted, str(notes))}  # polling reports a missing folder again and again
+        elsewhere.rename(notes)
+        yield {(Change.added, str(notes))}
+        notes.rename(elsewhere)
+        yield {(Change.deleted, str(notes))}
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("dejanote.watcher.watch", file_events)
+    result = runner.invoke(app, ["watch", str(notes)])
+    assert result.exit_code == 0, result.output
+    said = " ".join(result.output.split())  # whatever the line breaks
+    assert said.count("could not read") == 2  # when the folder goes missing, and when it does so again
+    assert said.count("(binary file)") == 2  # at the start, and when the folder is back
+
+
+@pytest.mark.model
 def test_watch_summarises_large_batches_instead_of_listing_every_note(home_with_model, tmp_path, monkeypatch):
     notes = tmp_path / "notes"
     notes.mkdir()

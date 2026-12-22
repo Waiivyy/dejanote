@@ -256,10 +256,12 @@ def watch(
             console.print(f"Watching {_shown(folder)} for changes. Press Ctrl+C to stop.")
             updates = 0
             attempts_shown = 0
+            problems: set[tuple[str, str]] = set()  # skipped notes and unreadable folders in the last update
 
             def on_update(report: IndexReport, seconds: float) -> None:
-                nonlocal updates, attempts_shown
-                _print_watch_update(report, seconds, folder, first=updates == 0)
+                nonlocal updates, attempts_shown, problems
+                _print_watch_update(report, seconds, folder, first=updates == 0, known_problems=problems)
+                problems = {*report.skipped, *report.unreadable}
                 updates += 1
                 for attempt in guard.attempts[attempts_shown:]:  # report blocked attempts as they happen
                     console.print(f"[yellow]Blocked a network attempt, nothing was sent:[/] {escape(attempt)}")
@@ -273,8 +275,10 @@ def watch(
     _report_network(guard)
 
 
-def _print_watch_update(report: IndexReport, seconds: float, root: Path, first: bool) -> None:
-    """One line per update: what changed, or for the first update, where the index stands."""
+def _print_watch_update(
+    report: IndexReport, seconds: float, root: Path, first: bool, known_problems: set[tuple[str, str]]
+) -> None:
+    """One line per update: what changed, or for the first update, where the index stands. Then any new problems."""
     stamp = time.strftime("%H:%M:%S")
     if first and not report.changes:
         console.print(f"[dim]{stamp}[/]  up to date: {plural(report.notes, 'note')}")
@@ -283,12 +287,14 @@ def _print_watch_update(report: IndexReport, seconds: float, root: Path, first: 
         embedded = f" ({plural(report.chunks, 'chunk')} embedded, {seconds:.2f}s)" if report.chunks else ""
         console.print(f"[dim]{stamp}[/]  {changes}{embedded}")
     for path, reason in report.skipped:
-        console.print(f"[dim]{stamp}[/]  [yellow]skipped {_shown(path)} ({escape(reason)})[/]")
+        if (path, reason) not in known_problems:
+            console.print(f"[dim]{stamp}[/]  [yellow]skipped {_shown(path)} ({escape(reason)})[/]")
     for folder, reason in report.unreadable:
-        console.print(
-            f"[dim]{stamp}[/]  [yellow]could not read {_shown(folder)} ({escape(reason)}); "
-            "notes already indexed from it were kept[/]"
-        )
+        if (folder, reason) not in known_problems:
+            console.print(
+                f"[dim]{stamp}[/]  [yellow]could not read {_shown(folder)} ({escape(reason)}); "
+                "notes already indexed from it were kept[/]"
+            )
 
 
 def _describe_changes(changes: list[tuple[str, str]], root: Path, listed: int = 3) -> str:
