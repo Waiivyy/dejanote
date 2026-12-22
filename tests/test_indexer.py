@@ -100,6 +100,24 @@ def test_notes_stay_in_the_index_while_their_folder_is_missing(tmp_path, store, 
     assert report.unreadable == [(str(notes), "No such file or directory")]
 
 
+def test_notes_stay_in_the_index_when_their_folder_goes_away_while_it_is_read(tmp_path, store, fake_embedder):
+    notes = tmp_path / "notes"
+    for name in "abcde":
+        _write(notes, f"{name}.md", f"note {name}")
+    index_folder(notes, store, fake_embedder)
+    changed = _write(notes, "a.md", "changed before the drive was unplugged")
+
+    def unplug(done, total, path):
+        if done == 2:
+            notes.rename(tmp_path / "elsewhere")
+
+    report = index_folder(notes, store, fake_embedder, on_progress=unplug)
+    assert [Path(path).name for path in sorted(store.file_hashes())] == ["a.md", "b.md", "c.md", "d.md", "e.md"]
+    assert report.changes == [("updated", str(changed))]  # what was read in time still counts
+    assert report.unreadable == [(str(notes), "No such file or directory")]
+    assert report.skipped == []
+
+
 @pytest.mark.skipif(getattr(os, "geteuid", lambda: -1)() == 0, reason="root can list any folder")
 def test_notes_in_a_folder_that_cannot_be_listed_are_kept_and_the_folder_is_reported(tmp_path, store, fake_embedder):
     notes = tmp_path / "notes"

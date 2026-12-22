@@ -74,7 +74,8 @@ def index_folder(
     notes indexed from other folders are left alone. So are notes in a folder
     that cannot be listed, root included: a missing or locked folder says
     nothing about whether its notes were deleted, and a drive that comes back
-    should not need its notes embedded again.
+    should not need its notes embedded again. If root goes away while its notes
+    are being read, the run ends there.
     """
     root = root.resolve()
     report = IndexReport()
@@ -94,27 +95,44 @@ def index_folder(
 
     batch = _EmbeddingBatch(store, embedder, report)
     for done, path in enumerate(notes, start=1):
-        _check_note(path, previous.get(str(path)), store, batch, report)
+        data, problem = _read_note(path)
+        if not problem:
+            _check_note(path, data, previous.get(str(path)), batch, report)
+        elif reason := _cannot_be_listed(root):
+            report.unreadable = [(str(root), reason)]  # instead of any folders inside it
+            break
+        else:
+            report.skipped.append((str(path), problem))
+            store.remove_files([str(path)])  # the index must only hold what is on disk now
         if on_progress:
             on_progress(done, len(notes), path)
     batch.flush()
     return report
 
 
-def _check_note(
-    path: Path, previous_hash: str | None, store: Store, batch: _EmbeddingBatch, report: IndexReport
-) -> None:
-    """Queue a note for embedding if it is new or changed; otherwise just record what happened."""
+def _read_note(path: Path) -> tuple[bytes, str | None]:
+    """What a note holds and, if it cannot be indexed, the reason why."""
     try:
         data = path.read_bytes()
-        problem = "binary file" if b"\0" in data else None
     except OSError as err:
-        data, problem = b"", f"unreadable ({err.strerror})"
-    if problem:
-        report.skipped.append((str(path), problem))
-        store.remove_files([str(path)])  # the index must only hold what is on disk now
-        return
+        return b"", f"unreadable ({err.strerror})"
+    return data, "binary file" if b"\0" in data else None
 
+
+def _cannot_be_listed(folder: Path) -> str | None:
+    """The reason why folder cannot be listed, or None if it can."""
+    try:
+        with os.scandir(folder) as entries:
+            next(entries, None)
+    except OSError as err:
+        return err.strerror or str(err)
+    return None
+
+
+def _check_note(
+    path: Path, data: bytes, previous_hash: str | None, batch: _EmbeddingBatch, report: IndexReport
+) -> None:
+    """Queue a note for embedding if it is new or changed; otherwise just count it."""
     digest = hashlib.sha256(data).hexdigest()
     if digest == previous_hash:
         report.unchanged += 1
