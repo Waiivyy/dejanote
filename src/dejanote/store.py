@@ -110,6 +110,8 @@ class Store:
             self._db.execute("PRAGMA secure_delete = ON")  # removed notes are overwritten, not left in free pages
             self._db.executescript(_SCHEMA)
             self._check_meta(model_id, dimension, chunker_version, rebuild_if_incompatible)
+            if rebuild_if_incompatible:  # indexing, that is: a search leaves the file as it is
+                self._clear_out_removed_text()
         except BaseException:
             self._db.close()
             raise
@@ -135,6 +137,20 @@ class Store:
             self._db.execute("DELETE FROM meta")
             self._db.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", expected.items())
         self.rebuilt = bool(stored)
+
+    def _clear_out_removed_text(self) -> None:
+        """Rewrite the file once, if earlier versions may have left the text of removed notes in it.
+
+        They did not use secure_delete, which only covers what is removed while it is on.
+        """
+        if self._db.execute("PRAGMA user_version").fetchone()[0]:
+            return
+        try:
+            self._db.execute("PRAGMA temp_store = MEMORY")  # no copy of the notes in a temporary folder
+            self._db.execute("VACUUM")
+            self._db.execute("PRAGMA user_version = 1")
+        except (sqlite3.OperationalError, MemoryError):
+            pass  # in use, or no space or memory left: the next time notes are indexed will do
 
     def replace_file(self, path: str, content_hash: str, chunks: Sequence[Chunk], vectors: np.ndarray) -> None:
         """Store a file's chunks, replacing whatever was stored for it before, in one transaction."""

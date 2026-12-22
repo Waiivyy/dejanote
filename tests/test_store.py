@@ -6,6 +6,7 @@ import errno
 import sqlite3
 import stat
 import threading
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -89,6 +90,47 @@ def test_the_text_of_a_removed_note_does_not_linger_in_the_index_file(tmp_path):
         store.replace_file("/notes/home.md", "hash-1", [secret], VECTORS[:1])
         store.remove_files(["/notes/home.md"])
     assert b"blue flowerpot" not in path.read_bytes()
+
+
+def test_text_that_earlier_versions_left_in_the_file_is_cleared_out_once(tmp_path):
+    path = tmp_path / "index.db"
+    secret = Chunk("The spare key is under the blue flowerpot.", ("Home",), 1, 1)
+    with Store(path, model_id="test-model@1", dimension=4) as store:
+        store._db.execute("PRAGMA secure_delete = OFF")  # an index as earlier versions made and changed it
+        store._db.execute("PRAGMA user_version = 0")
+        store.replace_file("/notes/home.md", "hash-1", [secret], VECTORS[:1])
+        store.replace_file("/notes/sourdough.md", "hash-2", [FEEDING], VECTORS[:1])
+        store.remove_files(["/notes/home.md"])
+    written = path.read_bytes()
+    assert b"blue flowerpot" in written
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    assert path.read_bytes() == written  # searching only reads
+    with Store(path, model_id="test-model@1", dimension=4, rebuild_if_incompatible=True) as store:
+        assert _all_chunks(store) == [IndexedChunk("/notes/sourdough.md", FEEDING)]
+    assert b"blue flowerpot" not in path.read_bytes()
+    cleared = path.stat().st_mtime_ns
+    with Store(path, model_id="test-model@1", dimension=4, rebuild_if_incompatible=True):
+        pass
+    assert path.stat().st_mtime_ns == cleared  # once is enough
+
+
+def test_notes_are_indexed_even_if_there_is_no_memory_to_clear_out_the_file(tmp_path, monkeypatch):
+    path = tmp_path / "index.db"
+    with Store(path, model_id="test-model@1", dimension=4) as store:
+        store._db.execute("PRAGMA user_version = 0")  # an index from an earlier version
+
+    class ShortOfMemory(sqlite3.Connection):
+        def execute(self, sql, *parameters):
+            if sql == "VACUUM":
+                raise MemoryError  # which is how SQLite's own "out of memory" arrives
+            return super().execute(sql, *parameters)
+
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, factory=ShortOfMemory))
+    with Store(path, model_id="test-model@1", dimension=4, rebuild_if_incompatible=True) as store:
+        store.replace_file("/notes/sourdough.md", "hash-1", [FEEDING], VECTORS[:1])
+        assert store.counts() == (1, 1)
+        assert store._db.execute("PRAGMA user_version").fetchone() == (0,)  # so the next run tries again
 
 
 def test_chunks_and_vectors_round_trip(store):
