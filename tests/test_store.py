@@ -165,6 +165,13 @@ def test_a_snapshot_can_be_searched_from_another_thread_unlike_the_store(tmp_pat
     assert outcomes == {"snapshot": FEEDING, "store": "refused"}
 
 
+def test_an_error_while_reading_is_not_hidden_by_ending_the_read(store):
+    with pytest.raises(OSError, match="the drive is gone"):
+        with store.reading():
+            store._db.execute("ROLLBACK")  # as SQLite does by itself after a disk or memory error
+            raise OSError("the drive is gone")
+
+
 def test_a_search_reads_one_version_of_the_index_while_another_process_writes(tmp_path):
     path = tmp_path / "index.db"
     query = type("FixedQuery", (), {"embed_query": lambda self, text: VECTORS[1]})()

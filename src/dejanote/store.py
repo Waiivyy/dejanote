@@ -179,7 +179,7 @@ class Store:
         try:
             yield
         finally:
-            self._db.execute("COMMIT")
+            self._db.commit()  # does nothing if SQLite has already ended the read because of an error
 
     def vectors(self) -> tuple[np.ndarray, np.ndarray]:
         """Chunk ids and the matching rows of the embedding matrix."""
