@@ -63,6 +63,17 @@ def test_setup_creates_a_data_folder_only_you_can_open(home, monkeypatch):
     assert stat.S_IMODE(home.stat().st_mode) == 0o700
 
 
+def test_setup_says_when_the_data_folder_cannot_be_created(tmp_path, monkeypatch):
+    (tmp_path / "in-the-way").write_text("a file, not a folder")
+    monkeypatch.setenv("DEJANOTE_HOME", str(tmp_path / "in-the-way" / "dejanote"))
+    with block_network() as guard:
+        result = runner.invoke(app, ["setup", "--yes"])
+    assert result.exit_code == 1
+    assert "Could not create" in result.output
+    assert "Not a directory" in result.output
+    assert guard.attempts == []
+
+
 @pytest.mark.model
 def test_setup_with_verified_model_present_is_an_offline_no_op(home_with_model):
     with block_network() as guard:

@@ -92,7 +92,11 @@ def setup(
         typer.confirm("Download it now?", abort=True)
 
     # Only you can open the data folder: the index that will live there holds the text of your notes.
-    config.data_home().mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        config.data_home().mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as err:
+        console.print(f"[red]Could not create {_shown(config.data_home())}:[/] {err.strerror}")
+        raise typer.Exit(1) from None
     with console.status("Downloading and verifying..."):
         try:
             download_model(spec, target)
