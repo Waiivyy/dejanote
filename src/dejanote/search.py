@@ -29,6 +29,8 @@ class PassageEmbedder(QueryEmbedder, Protocol):
 class ChunkSource(Protocol):
     """Where search reads from: a Store, or an IndexSnapshot held in memory."""
 
+    def counts(self) -> tuple[int, int]: ...
+
     def reading(self) -> AbstractContextManager[None]: ...
 
     def vectors(self) -> tuple[np.ndarray, np.ndarray]: ...
@@ -57,6 +59,8 @@ def search(
     can take seconds, and the index is then read in one go, so a note that
     watch changes meanwhile is never mixed up with what it was.
     """
+    if not store.counts()[1]:
+        return []  # nothing to rank, so not worth loading the model for
     query_vector = embedder.embed_query(query)
     strong = limit * 2  # chunks ranked this high are worth a mention under their note
     by_note: dict[str, SearchResult] = {}

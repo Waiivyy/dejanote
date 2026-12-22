@@ -56,6 +56,12 @@ def test_an_empty_index_has_no_results(store):
     assert search(store, FixedQuery([1.0, 0.0, 0.0]), "anything") == []
 
 
+def test_an_empty_index_is_answered_without_loading_the_model(store):
+    embedder = FakeEmbedder()
+    assert search(store, embedder, "anything") == []
+    assert embedder.batches == []
+
+
 class EditedWhileTheModelLoads(FixedQuery):
     """Another process, such as watch, changes the index while the query's model is loading."""
 
