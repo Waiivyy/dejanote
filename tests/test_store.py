@@ -314,10 +314,11 @@ def test_a_search_reads_one_version_of_the_index_while_another_process_writes(tm
             written.wait(timeout=0.5)  # time enough for the other process to commit, unless it has to wait
             return super().chunks(ids)
 
-    watch = threading.Thread(target=watch_replaces_b_with_c)
+    watch = threading.Thread(target=watch_replaces_b_with_c, daemon=True)
     watch.start()
     with SlowToRead(path, model_id="test-model@1", dimension=4) as store:
         results = search(store, query, "grey liquid", limit=2)
+        assert reading.is_set()  # or the other process never gets going, and join() waits forever
     watch.join()
     assert [(r.path, r.chunk) for r in results] == [("/notes/b.md", HOOCH), ("/notes/a.md", FEEDING)]
     assert written.is_set()  # and the other process got its turn afterwards
