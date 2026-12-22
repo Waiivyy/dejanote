@@ -134,6 +134,28 @@ def test_a_note_with_many_strong_sections_does_not_crowd_other_notes_out(store):
     assert [s.chunk.headings[0] for s in results[0].also] == ["log 1", "log 2"]
 
 
+def test_a_single_result_still_lists_the_other_strong_section_of_its_note(notes_with_sections):
+    [best] = search(notes_with_sections, FixedQuery([1.0, 0.0, 0.0]), "anything", limit=1)
+    assert [s.chunk.headings[0] for s in best.also] == ["a2"]
+
+
+def test_a_search_reads_only_the_chunks_it_may_need(store, monkeypatch):
+    for n, score in enumerate(np.linspace(0.9, 0.1, 100)):
+        store.replace_file(f"/notes/{n}.md", f"h{n}", [_chunk(f"n{n}")], np.array([_scoring(score)]))
+    read, sizes = store.chunks, []
+    monkeypatch.setattr(store, "chunks", lambda ids: sizes.append(len(ids)) or read(ids))
+    results = search(store, FixedQuery([1.0, 0.0, 0.0]), "anything", limit=5)
+    assert [r.path for r in results] == [f"/notes/{n}.md" for n in range(5)]
+    assert sizes == [40]
+
+
+def test_equally_good_chunks_come_in_the_order_they_were_stored(store):
+    names = [f"chunk {n}" for n in range(300)]  # enough that only a stable sort keeps them in order
+    store.replace_file("/notes/a.md", "ha", [_chunk(name) for name in names], np.tile([1.0, 0.0, 0.0], (300, 1)))
+    results = rank_chunks(store, FixedQuery([1.0, 0.0, 0.0]), "anything", limit=300)
+    assert [r.chunk.headings[0] for r in results] == names
+
+
 def test_weak_sections_are_not_listed_under_their_note(store):
     store.replace_file("/notes/a.md", "ha", [_chunk("a1"), _chunk("a5")], np.array([_scoring(0.9), _scoring(0.1)]))
     store.replace_file("/notes/b.md", "hb", [_chunk("b1")], np.array([_scoring(0.7)]))

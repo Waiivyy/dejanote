@@ -424,6 +424,7 @@ def test_watch_shows_control_characters_in_file_names_instead_of_obeying_them(ho
     notes = tmp_path / "notes"
     notes.mkdir()
     (notes / f"boiler{TITLE_ESCAPE}.md").write_text("# Boiler\n\nTop up the pressure with the filling loop.\n")
+    (notes / f"scan{TITLE_ESCAPE}.txt").write_bytes(b"\x00\x01 not text")
 
     def stop_at_once(root, **options):
         raise KeyboardInterrupt
@@ -434,6 +435,7 @@ def test_watch_shows_control_characters_in_file_names_instead_of_obeying_them(ho
     assert result.exit_code == 0, result.output
     assert "\x1b" not in result.output
     assert "added boiler␛]0;pwned␇.md" in result.output
+    assert "scan␛]0;pwned␇.txt (binary file)" in " ".join(result.output.split())
 
 
 @pytest.mark.model
@@ -546,6 +548,7 @@ def test_index_and_search_show_control_characters_from_notes_instead_of_obeying_
     notes.mkdir()
     (notes / f"boiler{TITLE_ESCAPE}.md").write_text(
         f"# Boiler {TITLE_ESCAPE}\n\nTop up the boiler pressure{TITLE_ESCAPE} with the filling loop.\n"
+        f"\n## Radiators {TITLE_ESCAPE}\n\nBleed them first.\n"
     )
     (notes / f"scan{TITLE_ESCAPE}.txt").write_bytes(b"\x00\x01 not text")  # skipped, so named in the output
     indexed = runner.invoke(app, ["index", str(notes)])
@@ -556,6 +559,7 @@ def test_index_and_search_show_control_characters_from_notes_instead_of_obeying_
     assert "boiler␛]0;pwned␇.md:3" in found.output
     assert "Boiler ␛]0;pwned␇" in found.output
     assert "pressure␛]0;pwned␇ with" in found.output
+    assert "also: Radiators ␛]0;pwned␇" in found.output
 
 
 @pytest.mark.model

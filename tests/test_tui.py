@@ -177,7 +177,9 @@ def test_enter_opens_the_note_in_the_editor_at_the_matching_line_and_keeps_brows
     run(app, script)
 
 
-def test_an_editor_that_cannot_start_is_reported_once_the_terminal_is_taken_back(snapshot, monkeypatch):
+@pytest.fixture
+def handovers(monkeypatch):
+    """What happens to the terminal: a headless browser has none to hand over, so this stands in for it."""
     handovers = []
 
     @contextmanager
@@ -187,6 +189,29 @@ def test_an_editor_that_cannot_start_is_reported_once_the_terminal_is_taken_back
         handovers.append("taken back")
 
     monkeypatch.setattr(BrowseApp, "suspend", hand_over_the_terminal)
+    return handovers
+
+
+def test_an_editor_gets_the_terminal_and_browsing_continues_once_it_closes(tmp_path, snapshot, handovers):
+    editor, opened = tmp_path / "editor", tmp_path / "opened"
+    editor.write_text(f"#!/bin/sh\necho \"$@\" > '{opened}'\nexit 1\n")  # whatever it reports when it closes
+    editor.chmod(0o755)
+    app = browse(snapshot, editor=f"'{editor}'")
+
+    async def script(pilot):
+        await pilot.press(*"sourdough starter")
+        await settle(pilot)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert opened.read_text() == f"+3 {app.results[0].path}\n"
+        assert handovers == ["handed over", "taken back"]
+        assert "Could not open" not in on_screen(app)
+        assert app.is_running
+
+    run(app, script)
+
+
+def test_an_editor_that_cannot_start_is_reported_once_the_terminal_is_taken_back(snapshot, handovers):
     app = browse(snapshot, editor="dejanote-no-editor")
 
     async def script(pilot):
@@ -373,6 +398,7 @@ def test_blocked_network_attempts_show_in_the_status_line(snapshot):
 def test_control_characters_in_a_note_are_shown_instead_of_sent_to_the_terminal(tmp_path):
     title = "\x1b]0;pwned\x07"  # printed as it is, this would set the terminal's window title
     note = f"# Shins {title}\n\nRest for a week{title}.\nIf it hurts to walk, see a physio.\n"
+    note += f"\n## Stairs {title}\n\nIt hurts to walk up.\n"
     app = browse(index_of(tmp_path, {f"shins{title}.md": note}))
 
     async def script(pilot):
@@ -384,6 +410,7 @@ def test_control_characters_in_a_note_are_shown_instead_of_sent_to_the_terminal(
         assert "shins␛]0;pwned␇.md:" in entry
         assert "Shins ␛]0;pwned␇" in preview
         assert "Rest for a week␛]0;pwned␇." in preview
+        assert "Stairs ␛]0;pwned␇" in preview  # listed as another match in this note
         assert highlighted(app) == "If it hurts to walk, see a physio."  # still marks the right passage
 
     run(app, script)

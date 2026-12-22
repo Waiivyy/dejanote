@@ -103,16 +103,17 @@ def test_notes_stay_in_the_index_while_their_folder_is_missing(tmp_path, store, 
 @pytest.mark.skipif(getattr(os, "geteuid", lambda: -1)() == 0, reason="root can list any folder")
 def test_notes_in_a_folder_that_cannot_be_listed_are_kept_and_the_folder_is_reported(tmp_path, store, fake_embedder):
     notes = tmp_path / "notes"
-    hidden_away = _write(notes, "private/diary.md", "dear diary")
-    _write(notes, "public.md", "hello")
+    hidden_away = _write(notes, "private/2024/diary.md", "dear diary")
+    deleted = _write(notes, "public.md", "hello")
     index_folder(notes, store, fake_embedder)
+    deleted.unlink()
     (notes / "private").chmod(0)
     try:
         report = index_folder(notes, store, fake_embedder)
     finally:
         (notes / "private").chmod(0o755)
-    assert str(hidden_away) in store.file_hashes()
-    assert report.removed == 0
+    assert set(store.file_hashes()) == {str(hidden_away)}
+    assert report.changes == [("removed", str(deleted))]  # it is gone from a folder that can be listed
     assert report.unreadable == [(str(notes / "private"), "Permission denied")]
 
 
