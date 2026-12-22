@@ -12,7 +12,7 @@ import os
 import sqlite3
 import stat
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,15 +59,30 @@ def _keep_private(path: Path) -> None:
     gives its journal files the same permissions as the index.
     """
     path = path.resolve()  # through a link, so that a new index is private where it really is
-    try:
+    with suppress(FileExistsError):
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    except FileExistsError:
-        try:
-            mode = stat.S_IMODE(path.stat().st_mode)
-            if mode & 0o077:
-                path.chmod(mode & 0o700)
-        except OSError:
-            pass  # another account's index, or a drive without permissions to change: read it as it is
+    with suppress(OSError):  # another account's index, or a drive without permissions to change: read it as it is
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if mode & 0o077:
+            path.chmod(mode & 0o700)
+    if getattr(os, "geteuid", lambda: -1)() == 0:
+        with suppress(OSError):
+            _leave_to_user(path)
+
+
+def _leave_to_user(path: Path) -> None:
+    """Give an index that root owns to the owner of its folder, who ran dejanote with sudo and could not open it.
+
+    Users can put anything in their own folder, so this never touches a file
+    behind a link or one that has a second name elsewhere.
+    """
+    index = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        file, folder = os.fstat(index), path.parent.stat()
+        if file.st_uid == 0 and file.st_nlink == 1:
+            os.fchown(index, folder.st_uid, folder.st_gid)
+    finally:
+        os.close(index)
 
 
 @dataclass(frozen=True)

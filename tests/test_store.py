@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import sqlite3
 import stat
 import threading
@@ -81,6 +82,48 @@ def test_an_index_linked_to_a_new_file_elsewhere_is_created_there_for_its_owner_
         pass
     assert (tmp_path / "home" / "index.db").is_symlink()
     assert stat.S_IMODE((tmp_path / "drive" / "index.db").stat().st_mode) == 0o600
+
+
+@pytest.fixture
+def given_away(monkeypatch):
+    """As if run with sudo: the files root gives to someone else, as (file, user, group)."""
+    given = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "fchown", lambda file, *owner: given.append((os.fstat(file).st_ino, *owner)))
+    return given
+
+
+def _files_belong_to(user: int, monkeypatch) -> None:
+    fstat = os.fstat
+    monkeypatch.setattr(os, "fstat", lambda file: os.stat_result((*fstat(file)[:4], user, user, *fstat(file)[6:])))
+
+
+def test_an_index_that_root_owns_is_given_to_the_owner_of_its_folder(tmp_path, given_away, monkeypatch):
+    _files_belong_to(0, monkeypatch)
+    path = tmp_path / "index.db"
+    for _ in range(2):  # a new index, then one that is there already, as an earlier version left it
+        with Store(path, model_id="test-model@1", dimension=4):
+            pass
+    assert given_away == [(path.stat().st_ino, tmp_path.stat().st_uid, tmp_path.stat().st_gid)] * 2
+
+
+def test_sudo_leaves_an_index_that_belongs_to_a_user_with_its_owner(tmp_path, given_away, monkeypatch):
+    _files_belong_to(1000, monkeypatch)
+    path = tmp_path / "index.db"
+    path.touch()
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    assert given_away == []
+
+
+def test_sudo_does_not_give_away_a_file_that_is_also_found_elsewhere(tmp_path, given_away, monkeypatch):
+    _files_belong_to(0, monkeypatch)
+    path = tmp_path / "index.db"
+    (tmp_path / "secret").touch()
+    os.link(tmp_path / "secret", path)  # a second name for one of root's own files
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    assert given_away == []
 
 
 def test_the_text_of_a_removed_note_does_not_linger_in_the_index_file(tmp_path):

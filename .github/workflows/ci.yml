@@ -68,6 +68,8 @@ jobs:
           offline "$dejanote" verify
           offline "$dejanote" index examples/notes
           offline "$dejanote" search "felt burned out and needed a break" --limit 1
+          echo "Root created that index. It must still open for the user whose folder it is in."
+          dejanote search "felt burned out and needed a break" --limit 1
 
       - name: Offline proof on macOS (sandbox that denies all networking)
         if: runner.os == 'macOS'
