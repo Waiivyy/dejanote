@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import sqlite3
 import stat
 import threading
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -44,6 +46,40 @@ def test_an_index_that_others_could_read_is_made_private_when_opened(tmp_path):
     with Store(path, model_id="test-model@1", dimension=4):
         pass
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_an_index_on_a_drive_that_refuses_permission_changes_can_still_be_read(tmp_path, monkeypatch):
+    path = tmp_path / "index.db"
+    with Store(path, model_id="test-model@1", dimension=4) as store:
+        store.replace_file("/notes/sourdough.md", "hash-1", [FEEDING], VECTORS[:1])
+    path.chmod(0o644)
+
+    def refuse(self, mode, **options):
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr(Path, "chmod", refuse)
+    with Store(path, model_id="test-model@1", dimension=4) as store:
+        assert _all_chunks(store) == [IndexedChunk("/notes/sourdough.md", FEEDING)]
+
+
+def test_an_index_its_owner_made_read_only_is_not_made_writable(tmp_path):
+    path = tmp_path / "index.db"
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    path.chmod(0o444)
+    with Store(path, model_id="test-model@1", dimension=4):
+        pass
+    assert stat.S_IMODE(path.stat().st_mode) == 0o400
+
+
+def test_an_index_linked_to_a_new_file_elsewhere_is_created_there_for_its_owner_only(tmp_path):
+    (tmp_path / "home").mkdir()
+    (tmp_path / "drive").mkdir()
+    (tmp_path / "home" / "index.db").symlink_to(tmp_path / "drive" / "index.db")
+    with Store(tmp_path / "home" / "index.db", model_id="test-model@1", dimension=4):
+        pass
+    assert (tmp_path / "home" / "index.db").is_symlink()
+    assert stat.S_IMODE((tmp_path / "drive" / "index.db").stat().st_mode) == 0o600
 
 
 def test_the_text_of_a_removed_note_does_not_linger_in_the_index_file(tmp_path):

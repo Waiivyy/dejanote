@@ -58,14 +58,16 @@ def _keep_private(path: Path) -> None:
     and one that earlier versions left readable by others is tightened. SQLite
     gives its journal files the same permissions as the index.
     """
+    path = path.resolve()  # through a link, so that a new index is private where it really is
     try:
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except FileExistsError:
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
-            try:
-                path.chmod(0o600)
-            except PermissionError:
-                pass  # another account's index, such as a shared read-only copy: not ours to change
+        try:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            if mode & 0o077:
+                path.chmod(mode & 0o700)
+        except OSError:
+            pass  # another account's index, or a drive without permissions to change: read it as it is
 
 
 @dataclass(frozen=True)
