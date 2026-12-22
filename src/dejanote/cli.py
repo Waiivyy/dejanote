@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import textwrap
 import time
@@ -214,8 +215,10 @@ def browse(query: str = typer.Argument("", help="Start with this search.")) -> N
     if browser.return_code:  # it crashed, and Textual has already shown why
         raise typer.Exit(browser.return_code)
     if chosen:
-        # A script reading the choice gets the file's real name; a terminal is not sent its control codes.
-        typer.echo(printable(chosen) if console.is_terminal else chosen)
+        # A terminal is not sent the control codes a file name may hold. A script gets the name exactly as it
+        # is: as bytes, because typer.echo cuts whatever looks like a colour code out of text.
+        on_terminal = sys.stdout is not None and sys.stdout.isatty()
+        typer.echo(printable(chosen) if on_terminal else os.fsencode(chosen))
 
 
 @app.command()

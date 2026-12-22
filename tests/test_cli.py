@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import select
 import socket
 import stat
+import sys
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 
 import numpy as np
@@ -323,16 +326,55 @@ def test_browse_exits_with_an_error_when_the_browser_crashes(home_with_model, mo
     assert "something broke while browsing" in result.stderr  # Textual shows what went wrong
 
 
-@pytest.mark.model
-def test_browse_prints_a_chosen_path_exactly_into_a_pipe_and_harmlessly_to_a_terminal(home_with_model, monkeypatch):
+@pytest.fixture
+def chosen(home_with_model, monkeypatch):
+    """What browse ends with: a note whose name holds the codes for a window title and for red text."""
     with Store(home_with_model / "index.db", DEFAULT_MODEL.model_id, DEFAULT_MODEL.dimension):
-        pass  # an empty index will do: the choice made in the browser is stood in for below
-    monkeypatch.setattr("dejanote.tui.BrowseApp.run", lambda self: f"notes/boiler{TITLE_ESCAPE}.md:3")
-    piped = runner.invoke(app, ["browse"])
-    assert piped.stdout == f"notes/boiler{TITLE_ESCAPE}.md:3\n"  # a script gets the file's real name
-    monkeypatch.setattr(cli, "console", Console(force_terminal=True, highlight=False, soft_wrap=True))
-    shown = runner.invoke(app, ["browse"])
-    assert shown.stdout == "notes/boiler␛]0;pwned␇.md:3\n"
+        pass  # an empty index will do, since the choice is stood in for
+    choice = f"notes/boiler{TITLE_ESCAPE}\x1b[31m.md:3"
+    monkeypatch.setattr("dejanote.tui.BrowseApp.run", lambda self: choice)
+    return choice
+
+
+@pytest.mark.model
+def test_browse_prints_the_chosen_path_exactly_into_a_pipe(chosen, monkeypatch):
+    monkeypatch.setenv("FORCE_COLOR", "1")  # colours in a pipe do not make it a terminal
+    result = runner.invoke(app, ["browse"])
+    assert result.stdout == f"{chosen}\n"
+
+
+@pytest.mark.model
+def test_browse_prints_the_chosen_path_harmlessly_to_a_terminal(chosen, monkeypatch):
+    monkeypatch.setenv("TTY_COMPATIBLE", "0")  # no colours, but the terminal still obeys what it is sent
+    reader, terminal = os.openpty()
+    try:
+        with open(terminal, "w", encoding="utf-8") as stdout, redirect_stdout(stdout):
+            app(["browse"], standalone_mode=False)
+            assert select.select([reader], [], [], 10)[0], "nothing was printed to the terminal"
+            shown = os.read(reader, 1024).decode()
+    finally:
+        os.close(reader)
+    assert shown == "notes/boiler␛]0;pwned␇␛[31m.md:3\r\n"
+
+
+@pytest.mark.model
+def test_browse_ends_quietly_when_the_command_reading_its_output_is_gone(chosen, monkeypatch):
+    reader, writer = os.pipe()
+    os.close(reader)  # as in `dejanote browse | mistyped-command`
+    stdout = open(writer, "w")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", sys.stderr)  # Typer replaces both when it meets a broken pipe
+    with pytest.raises(SystemExit) as end:
+        app(["browse"])
+    with suppress(BrokenPipeError):
+        stdout.close()
+    assert end.value.code == 1  # not left for Python to stumble over while it shuts down
+
+
+@pytest.mark.model
+def test_browse_ends_normally_without_any_output_to_print_to(chosen, monkeypatch):
+    monkeypatch.setattr(sys, "stdout", None)  # as in `dejanote browse >&-`
+    app(["browse"], standalone_mode=False)
 
 
 def test_watch_without_the_model_explains_how_to_get_it(home, tmp_path):
