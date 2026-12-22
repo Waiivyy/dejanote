@@ -18,6 +18,7 @@ from dejanote.display import printable
         ("delete\x7f", "delete␡"),
         ("\x9b2J", "\ufffd2J"),  # the one-byte control sequence introducer: clear the screen
         ("\x00\x08\x0b\x0c\x1f\x80\x9f", "␀␈␋␌␟\ufffd\ufffd"),  # the ends of each range
+        ("caf\udce9 \ud800\udfff.md", "caf\ufffd \ufffd\ufffd.md"),  # bytes of a file name that are not UTF-8
     ],
 )
 def test_terminal_control_characters_are_shown_instead_of_obeyed(raw, shown):

@@ -151,6 +151,24 @@ def test_binary_files_are_skipped_with_a_reason(tmp_path, store, fake_embedder):
     assert [(Path(path).name, reason) for path, reason in report.skipped] == [("corrupt.md", "binary file")]
 
 
+@pytest.mark.parametrize("content", ["no heading, so the name is embedded with it", b"\x00 not text either"])
+def test_a_note_whose_name_is_not_valid_utf8_does_not_stop_the_run(
+    content, tmp_path, store, fake_embedder, monkeypatch
+):
+    after = _write(tmp_path / "notes", "z.md", "the note after it")
+    odd = tmp_path / "notes" / os.fsdecode(b"caf\xe9.md")  # Latin-1, as in old archives
+    try:
+        _write(odd.parent, odd.name, content)
+    except OSError:  # macOS has no such names: list one that is not there
+        walk = os.walk
+        monkeypatch.setattr(
+            os, "walk", lambda *args, **options: [(d, s, [*f, odd.name]) for d, s, f in walk(*args, **options)]
+        )
+    report = index_folder(tmp_path / "notes", store, fake_embedder)
+    assert set(store.file_hashes()) == {str(after)}
+    assert report.skipped == [(str(odd), "name is not valid UTF-8")]
+
+
 def test_a_note_with_invalid_utf8_is_still_indexed(tmp_path, store, fake_embedder):
     note = _write(tmp_path / "notes", "latin1.md", "caf\xe9 au lait".encode("latin-1"))
     index_folder(tmp_path / "notes", store, fake_embedder)

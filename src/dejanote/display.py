@@ -7,7 +7,9 @@ from pathlib import Path
 
 # Characters a terminal acts on instead of showing: the C0 controls except tab
 # and line feed, DEL, and the C1 controls, which some terminals obey as well.
-_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# Then surrogates, which cannot be printed at all: Python puts them in place of
+# the bytes of a file name that are not valid UTF-8.
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
 def short_path(path: Path) -> str:
@@ -25,9 +27,9 @@ def printable(text: str) -> str:
     Notes and file names can hold escape sequences that, printed as they are,
     would make the terminal set its title, write to the clipboard or show a
     disguised link. C0 controls show as their Unicode control pictures (escape
-    as ␛), DEL as ␡ and C1 controls as U+FFFD. Tabs and line breaks stay, and
-    each character is swapped for exactly one, so positions in the text still
-    line up.
+    as ␛), DEL as ␡, and C1 controls and what is not valid UTF-8 as U+FFFD.
+    Tabs and line breaks stay, and each character is swapped for exactly one, so
+    positions in the text still line up.
     """
     return _CONTROL.sub(_stand_in, text)
 

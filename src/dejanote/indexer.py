@@ -103,7 +103,8 @@ def index_folder(
             break
         else:
             report.skipped.append((str(path), problem))
-            store.remove_files([str(path)])  # the index must only hold what is on disk now
+            if str(path) in previous:
+                store.remove_files([str(path)])  # the index must only hold what is on disk now
         if on_progress:
             on_progress(done, len(notes), path)
     batch.flush()
@@ -113,7 +114,10 @@ def index_folder(
 def _read_note(path: Path) -> tuple[bytes, str | None]:
     """What a note holds and, if it cannot be indexed, the reason why."""
     try:
+        str(path).encode()  # on Linux a name can be any bytes, but the index only takes valid text
         data = path.read_bytes()
+    except UnicodeEncodeError:
+        return b"", "name is not valid UTF-8"
     except OSError as err:
         return b"", f"unreadable ({err.strerror})"
     return data, "binary file" if b"\0" in data else None
