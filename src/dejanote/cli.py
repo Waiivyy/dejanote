@@ -241,7 +241,7 @@ def watch(
     Runs fully offline until you press Ctrl+C. The model stays loaded, so each
     change is searchable within a second or two of saving.
     """
-    from dejanote.watcher import watch_folder  # watchfiles is only imported for this command
+    from dejanote.watcher import RESCAN_SECONDS, watch_folder  # watchfiles is only imported for this command
 
     with block_network() as guard:
         embedder = _load_embedder()
@@ -267,8 +267,14 @@ def watch(
                     console.print(f"[yellow]Blocked a network attempt, nothing was sent:[/] {escape(attempt)}")
                 attempts_shown = len(guard.attempts)
 
+            def on_fallback(reason: str) -> None:
+                console.print(
+                    "[yellow]Changes are not reported as they happen here, so the folder is checked "
+                    f"every {RESCAN_SECONDS} seconds instead.[/] Reason: {escape(printable(reason))}"
+                )
+
             try:
-                watch_folder(folder, store, embedder, on_update)
+                watch_folder(folder, store, embedder, on_update, on_fallback=on_fallback)
             except KeyboardInterrupt:
                 pass
     console.print("Stopped watching.")

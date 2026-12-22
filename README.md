@@ -171,7 +171,7 @@ Without an editor configured, `Enter` quits and prints the highlighted passage's
 
 ### `dejanote watch FOLDER`
 
-Brings the index up to date, then reindexes notes as soon as they change, until you press `Ctrl+C`. The model stays loaded, so each change is searchable within a second or two of saving. A real session:
+Brings the index up to date, then reindexes notes as soon as they change, until you press `Ctrl+C`. The model stays loaded, so each change is searchable within a second or two of saving. If the folder cannot be watched, for example because a subfolder cannot be read on Linux, `watch` says so and checks it every 10 seconds instead. Changes the system never reports, such as edits made on another computer to notes on a network drive, are picked up together with the next change it does report, or when you run `dejanote index`. A real session:
 
 ```
 $ dejanote watch notes

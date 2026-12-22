@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from watchfiles import Change, DefaultFilter, watch
@@ -20,6 +20,9 @@ from dejanote.store import Store
 # Editors often save in several steps (write a temporary file, rename it, update
 # metadata); waiting this long turns one save into one reindex.
 DEBOUNCE_MS = 300
+
+# Where changes are not reported, look for them this often instead.
+RESCAN_SECONDS = 10
 
 
 class NoteChangeFilter(DefaultFilter):
@@ -48,21 +51,42 @@ def watch_folder(
     embedder: DocumentEmbedder,
     on_update: Callable[[IndexReport, float], None],
     *,
+    on_fallback: Callable[[str], None] | None = None,
     changes: Iterable[object] | None = None,
     stop_event: threading.Event | None = None,
 ) -> None:
     """Bring the index up to date with root, then again after every batch of changes.
 
     on_update receives each run's report and how long it took. With real file
-    events this runs until Ctrl+C or until stop_event is set; `changes` can stand
-    in for the file events with any iterable that yields once per batch.
+    events this runs until Ctrl+C or until stop_event is set, and if they give
+    up, on_fallback receives the reason and root is checked every RESCAN_SECONDS.
+    `changes` can stand in for the file events with any iterable that yields
+    once per batch.
     """
     root = root.resolve()
     _update(root, store, embedder, on_update)
     if changes is None:
-        changes = watch(root, watch_filter=NoteChangeFilter(root), debounce=DEBOUNCE_MS, stop_event=stop_event)
+        changes = _file_events(root, on_fallback, stop_event)
     for _batch in changes:
         _update(root, store, embedder, on_update)
+
+
+def _file_events(
+    root: Path, on_fallback: Callable[[str], None] | None, stop_event: threading.Event | None
+) -> Iterator[object]:
+    """Yield once per batch of changes under root, or every RESCAN_SECONDS once watchfiles gives up.
+
+    It does so if it cannot watch everything. When it polls, as on WSL, and on
+    Linux, a single folder that cannot be read is enough.
+    """
+    try:
+        yield from watch(root, watch_filter=NoteChangeFilter(root), debounce=DEBOUNCE_MS, stop_event=stop_event)
+    except (OSError, RuntimeError) as err:  # its own errors are RuntimeErrors
+        if on_fallback:
+            on_fallback(str(err))
+        stop = stop_event or threading.Event()
+        while not stop.wait(RESCAN_SECONDS):
+            yield None
 
 
 def _update(

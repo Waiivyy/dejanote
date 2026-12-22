@@ -20,6 +20,7 @@ from watchfiles import Change
 from dejanote import cli
 from dejanote.cli import app
 from dejanote.embedding import DEFAULT_MODEL
+from dejanote.indexer import index_folder
 from dejanote.privacy import block_network
 from dejanote.store import Store
 
@@ -478,6 +479,34 @@ def test_watch_mentions_a_problem_once_and_not_after_every_change(home_with_mode
     said = " ".join(result.output.split())  # whatever the line breaks
     assert said.count("could not read") == 2  # when the folder goes missing, and when it does so again
     assert said.count("(binary file)") == 2  # at the start, and when the folder is back
+
+
+@pytest.mark.model
+def test_watch_goes_on_without_file_events_and_says_so(home_with_model, tmp_path, monkeypatch):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    def file_events(root, **options):
+        (notes / "boiler.md").write_text("# Boiler\n\nTop up the pressure with the filling loop.\n")
+        raise PermissionError(f"Permission denied [bold]{TITLE_ESCAPE}")
+        yield  # a generator, like the real file events
+
+    def index_until_ctrl_c(*args):
+        runs.append(args)
+        if len(runs) == 3:
+            raise KeyboardInterrupt
+        return index_folder(*args)
+
+    runs = []
+    monkeypatch.setattr("dejanote.watcher.watch", file_events)
+    monkeypatch.setattr("dejanote.watcher.index_folder", index_until_ctrl_c)
+    monkeypatch.setattr("dejanote.watcher.RESCAN_SECONDS", 0.01)
+    result = runner.invoke(app, ["watch", str(notes)])
+    assert result.exit_code == 0, result.output
+    said = " ".join(result.output.split())
+    assert "Permission denied [bold]␛]0;pwned␇" in said
+    assert "every 0.01 seconds" in said
+    assert "added boiler.md" in said
 
 
 @pytest.mark.model

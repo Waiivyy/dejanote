@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import threading
 import time
+from contextlib import contextmanager
 
 import pytest
 from watchfiles import Change
@@ -92,25 +95,57 @@ def _wait_until(condition, seconds: float) -> bool:
     return False
 
 
+@contextmanager
+def watching(notes, tmp_path, embedder, **options):
+    """Watch notes for real, in the background, and yield the updates as they come in."""
+    updates, stop = [], threading.Event()
+
+    def watch_in_background():  # SQLite connections belong to their thread, so it opens its own
+        with Store(tmp_path / "index.db", embedder.model_id, embedder.dimension) as store:
+            watch_folder(
+                notes, store, embedder, lambda report, seconds: updates.append(report), stop_event=stop, **options
+            )
+
+    watcher = threading.Thread(target=watch_in_background, daemon=True)
+    watcher.start()
+    try:
+        assert _wait_until(lambda: updates, 10), "the first indexing never finished"
+        time.sleep(0.5)  # let the operating system's watcher settle in
+        yield updates
+    finally:
+        stop.set()
+        watcher.join(10)
+    assert not watcher.is_alive(), "the watcher did not stop when asked"
+
+
 def test_real_file_events_keep_the_index_current(tmp_path, fake_embedder):
     notes = tmp_path / "notes"
     notes.mkdir()
     note = notes / "a.md"
     note.write_text("first draft")
-    updates, stop = [], threading.Event()
-
-    def watch_in_background():  # SQLite connections belong to their thread, so it opens its own
-        with Store(tmp_path / "index.db", fake_embedder.model_id, fake_embedder.dimension) as store:
-            watch_folder(notes, store, fake_embedder, lambda report, seconds: updates.append(report), stop_event=stop)
-
-    watcher = threading.Thread(target=watch_in_background, daemon=True)
-    watcher.start()
-    try:
-        assert _wait_until(lambda: len(updates) == 1, 10), "the first indexing never finished"
-        time.sleep(0.5)  # let the operating system's watcher settle in
+    with watching(notes, tmp_path, fake_embedder) as updates:
         note.write_text("second draft")
         assert _wait_until(lambda: any(("updated", str(note.resolve())) in u.changes for u in updates), 15)
+
+
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: -1)() == 0, reason="root can read any folder")
+@pytest.mark.parametrize("polling", ["", "1"], ids=["system events", "polling"])
+def test_a_folder_that_cannot_be_read_does_not_end_watching(tmp_path, fake_embedder, monkeypatch, polling):
+    # Polling, which WSL needs, gives up on such a folder. So do the system's events on Linux, but not on macOS.
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", polling)
+    monkeypatch.setattr("dejanote.watcher.RESCAN_SECONDS", 0.1)
+    notes = tmp_path / "notes"
+    private = notes / "private"
+    private.mkdir(parents=True)
+    note = notes / "a.md"
+    note.write_text("first draft")
+    private.chmod(0)
+    reasons = []
+    try:
+        with watching(notes, tmp_path, fake_embedder, on_fallback=reasons.append) as updates:
+            note.write_text("second draft")
+            assert _wait_until(lambda: any(("updated", str(note.resolve())) in u.changes for u in updates), 15)
     finally:
-        stop.set()
-        watcher.join(10)
-    assert not watcher.is_alive(), "the watcher did not stop when asked"
+        private.chmod(0o700)
+    if polling or sys.platform == "linux":
+        assert len(reasons) == 1 and "ermission denied" in reasons[0]
