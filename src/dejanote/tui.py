@@ -215,7 +215,7 @@ class BrowseApp(App[str | None]):
             return
         path, line = self.selected.path, passage_line(self.selected.chunk, self.highlight)
         if self.editor is None:
-            self.exit(f"{short_path(Path(path))}:{line}")
+            self.exit(f"{path}:{line}")
             return
         try:
             self.launch(editor_command(self.editor, path, line))

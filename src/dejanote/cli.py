@@ -215,10 +215,10 @@ def browse(query: str = typer.Argument("", help="Start with this search.")) -> N
     if browser.return_code:  # it crashed, and Textual has already shown why
         raise typer.Exit(browser.return_code)
     if chosen:
-        # A terminal is not sent the control codes a file name may hold. A script gets the name exactly as it
-        # is: as bytes, because typer.echo cuts whatever looks like a colour code out of text.
+        # On a terminal the path is short and without control codes, as everywhere else. A script gets it in full
+        # and exactly as it is: as bytes, because typer.echo cuts whatever looks like a colour code out of text.
         on_terminal = sys.stdout is not None and sys.stdout.isatty()
-        typer.echo(printable(chosen) if on_terminal else os.fsencode(chosen))
+        typer.echo(printable(short_path(Path(chosen))) if on_terminal else os.fsencode(chosen))
 
 
 @app.command()

@@ -216,7 +216,8 @@ def test_an_editor_setting_that_cannot_be_read_is_reported_and_browsing_continue
     run(app, script)
 
 
-def test_without_an_editor_enter_quits_with_the_location(snapshot):
+def test_without_an_editor_enter_quits_with_the_location(snapshot, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     app = browse(snapshot, editor=None)
 
     async def script(pilot):
@@ -224,7 +225,8 @@ def test_without_an_editor_enter_quits_with_the_location(snapshot):
         await settle(pilot)
         await pilot.press("enter")
 
-    assert run(app, script).endswith("sourdough.md:3")
+    location = run(app, script)
+    assert location == f"{(tmp_path / 'notes/cooking/sourdough.md').resolve()}:3"  # a script cannot open ~/notes
 
 
 def test_the_preview_highlights_the_passage_closest_to_the_query(tmp_path):

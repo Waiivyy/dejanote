@@ -331,7 +331,8 @@ def chosen(home_with_model, monkeypatch):
     """What browse ends with: a note whose name holds the codes for a window title and for red text."""
     with Store(home_with_model / "index.db", DEFAULT_MODEL.model_id, DEFAULT_MODEL.dimension):
         pass  # an empty index will do, since the choice is stood in for
-    choice = f"notes/boiler{TITLE_ESCAPE}\x1b[31m.md:3"
+    monkeypatch.setenv("HOME", "/home/me")
+    choice = f"/home/me/notes/boiler{TITLE_ESCAPE}\x1b[31m.md:3"
     monkeypatch.setattr("dejanote.tui.BrowseApp.run", lambda self: choice)
     return choice
 
@@ -354,7 +355,7 @@ def test_browse_prints_the_chosen_path_harmlessly_to_a_terminal(chosen, monkeypa
             shown = os.read(reader, 1024).decode()
     finally:
         os.close(reader)
-    assert shown == "notes/boiler␛]0;pwned␇␛[31m.md:3\r\n"
+    assert shown == "~/notes/boiler␛]0;pwned␇␛[31m.md:3\r\n"
 
 
 @pytest.mark.model
