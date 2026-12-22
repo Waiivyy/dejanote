@@ -338,7 +338,7 @@ The index for those 3,016 notes is 26 MB. Of a `search`'s 4.0 seconds, embedding
 
 **What happens when I move or rename a note?** The index is keyed by path, so the next `index` or `watch` run treats it as one note removed and one added, and embeds it again.
 
-**What if my notes are on a drive that is not plugged in?** A folder that is missing or cannot be read is reported, and the notes already indexed from it stay in the index, so a drive that comes back needs nothing embedded again. Only notes that are gone from a folder that can be read are removed.
+**What if my notes are on a drive that is not plugged in?** A folder that is missing or cannot be read is reported, and the notes already indexed from it stay in the index, so a drive that comes back needs nothing embedded again. Only notes that are gone from a folder that can be read are removed. If the drive is mounted on a folder that stays behind empty, index a folder inside the drive rather than that one: empty, it looks as if its notes had been deleted.
 
 **Is the index encrypted?** No. `index.db` is an ordinary SQLite file that contains the text of your notes. Only your user account can open it, and the text of removed notes is overwritten instead of left behind in the file. Protect it as you protect the notes, for example with full-disk encryption.
 
